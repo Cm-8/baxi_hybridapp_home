@@ -110,6 +110,8 @@
       "dhw_storage_temperature": { "name": "Temp. Accumulo Sanitario" },
       "dhw_aux_storage_temperature": { "name": "Temp. Accumulo Ausiliario" },
       "dhw_aux_storage": { "name": "Accumulo Ausiliario" },
+      "pv_presence": { "name": "Fotovoltaico" },
+      "pv_increment": { "name": "Incremento Fotovoltaico" },
       "heating_schedule_zone_1": { "name": "Programma Riscaldamento Zona 1" },
       "zone1_comfort_end": { "name": "Fine Comfort Zona 1" },
       "pdc_exit_temperature": { "name": "Temp. Uscita PDC" },

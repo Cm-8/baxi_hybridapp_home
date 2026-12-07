@@ -110,6 +110,8 @@
       "dhw_storage_temperature": { "name": "DHW storage temperature" },
       "dhw_aux_storage_temperature": { "name": "DHW auxiliary storage temperature" },
       "dhw_aux_storage": { "name": "DHW auxiliary storage" },
+      "pv_presence": { "name": "Photovoltaic" },
+      "pv_increment": { "name": "Photovoltaic increment" },
       "heating_schedule_zone_1": { "name": "Zone 1 heating schedule" },
       "zone1_comfort_end": { "name": "Zone 1 comfort end" },
       "pdc_exit_temperature": { "name": "Heat pump outlet temperature" },

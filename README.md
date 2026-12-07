@@ -82,6 +82,10 @@ Readings may partly work; the controls use model-specific commands and may not. 
 - **Richiesta Riscaldamento (TA)** — state of the room thermostat contact 31/31 (On / Off, disabled by default). With the external Wi-Fi control panel this contact is usually bridged and always reads On: use **Riscaldamento in corso** instead.
 - **Segnale WiFi** — WiFi signal of the system gateway (dBm, diagnostic)
 - **Accumulo Ausiliario** — whether the auxiliary DHW storage is enabled in the system configuration (Abilitato / Disabilitato, diagnostic). When it is Disabilitato the auxiliary storage temperature is not created, and it is removed if an earlier version created it; after a configuration change, reload the integration
+- **Fotovoltaico** — whether a photovoltaic system is connected in the system configuration (Presente / Non presente, diagnostic). The cloud publishes only the configuration, not when the photovoltaic contact is active
+- **Incremento Fotovoltaico** — degrees of increment linked to the photovoltaic input (°C, diagnostic). Created only when **Fotovoltaico** is Presente; after a configuration change, reload the integration
+
+The configuration values (**Accumulo Ausiliario**, **Fotovoltaico**, **Incremento Fotovoltaico** and **Durata Boost Sanitario**) change rarely: they are read at startup and then once an hour, not at every update. After a change of **Durata Boost Sanitario** from Home Assistant the value is read again with the next update.
 
 ### 🌡️ Zone 1 Thermostat (pre-release, read-only)
 For systems where the zone 1 weekly schedule drives the heating, such as the LUNA IN PLUS boilers ([#27](https://github.com/Cm-8/baxi_hybridapp_home/issues/27)). On the hybrid systems seen so far the schedule keeps its factory values and the heating follows the Wi-Fi control panel instead.

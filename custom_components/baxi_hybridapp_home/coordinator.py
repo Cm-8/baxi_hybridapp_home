@@ -111,6 +111,7 @@ class BaxiDataUpdateCoordinator(DataUpdateCoordinator):
         # Tutte le metriche (semplici di SIMPLE_METRICS, scheduler sanitario,
         # energia di ENERGY_SENSOR_TYPES) con una sola richiesta
         # /data/lastValues; letture singole solo per le metriche assenti.
+        # Quelle di configurazione solo al primo ciclo e poi una volta l'ora.
         # Tutto nell'executor (lo scheduler usa ZoneInfo, che legge file).
         await self.hass.async_add_executor_job(self.api.fetch_all_metrics)
         # Alert aperti e risolti (FAILURE/WARNING): popola active/last/conteggi

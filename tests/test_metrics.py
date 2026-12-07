@@ -188,3 +188,23 @@ def test_on_off_states(attr, raw, expected):
 )
 def test_dhw_aux_storage_enabled(raw, expected):
     assert parser_for("dhw_aux_storage_enabled")(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Il cloud manda il valore già tradotto (CSI IN SPLIT E, #25).
+        ("Presente", "Presente"),
+        ("Non presente", "Non presente"),
+        (None, None),
+        ("0001", "Sconosciuto (0001)"),
+    ],
+)
+def test_pv_presence(raw, expected):
+    assert parser_for("pv_presence")(raw) == expected
+
+
+def test_configuration_metrics():
+    # Lette all'avvio e poi una volta l'ora, non a ogni ciclo.
+    config = {spec.attr for spec in SIMPLE_METRICS if spec.configuration}
+    assert config == {"dhw_aux_storage_enabled", "pv_presence", "pv_increment", "boost_max_duration"}

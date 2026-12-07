@@ -194,8 +194,14 @@ class BaxiBoostDurationNumber(CoordinatorEntity, NumberEntity):
         self.hass.async_create_task(self._grace_refresh())
 
     async def _grace_refresh(self) -> None:
-        """Attende il read-back del device e riallinea dal cloud."""
+        """Attende il read-back del device e riallinea dal cloud.
+
+        La durata è letta con la configurazione (una volta l'ora): il refresh
+        la rilegge subito. Invalidata solo dopo l'attesa, così un ciclo
+        normale nel frattempo non riporta il valore vecchio.
+        """
         await asyncio.sleep(WRITE_GRACE_SECONDS)
+        self._api.invalidate_config()
         await self.coordinator.async_request_refresh()
 
 

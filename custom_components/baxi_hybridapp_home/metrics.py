@@ -127,6 +127,9 @@ class SimpleMetricSpec:
     metric_name: str                     # metricName esatto Servitly (italiano)
     parser: Callable[[Any], Any]         # raw → valore memorizzato
     log_emoji: str = "📥"                # emoji nel log info (override per famiglia di metriche)
+    # Configurazione dell'impianto (cambia di rado): letta all'avvio e poi una
+    # volta l'ora (api.fetch_config_metrics), non a ogni ciclo.
+    configuration: bool = False
 
 
 SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
@@ -151,7 +154,8 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
     SimpleMetricSpec("power_pdc", "Potenza PDC - istantanea", _parse_float),
     SimpleMetricSpec("sanitary_request_status", "Stato richiesta sanitario", _parse_float),
     SimpleMetricSpec("pdc_flow_rate", "Portata flusso pdc", _parse_float),  # L/h
-    SimpleMetricSpec("boost_max_duration", "Sanitario - Tempo max boost", _parse_float),  # min
+    # min; parametro: dopo una scrittura il number fa rileggere la configurazione.
+    SimpleMetricSpec("boost_max_duration", "Sanitario - Tempo max boost", _parse_float, configuration=True),
     SimpleMetricSpec("wifi_signal", "WiFi signal", _parse_float),  # dBm
 
     # --- Stringhe mappate (codici Servitly → testo leggibile) ---------------
@@ -265,6 +269,7 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
         _make_mapper({
             "abilitato": "Abilitato", "disabilitato": "Disabilitato", "none": None,
         }, normalize=True),
+        configuration=True,
     ),
     # Termostato della zona 1 (#27): modalità della zona e Comfort temporaneo
     # (temperatura fissa fino a un'ora scelta). Codici dalle condizioni dei
@@ -283,6 +288,18 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
     SimpleMetricSpec("zone1_comfort_setpoint", "Set-point comfort zona 1", _parse_float, log_emoji="🌡️"),
     # Fine del Comfort: senza Comfort attivo vale la mezzanotte successiva.
     SimpleMetricSpec("zone1_comfort_end", "Durata comfort zona 1", _parse_local_datetime),
+    # Configurazione dell'impianto: fotovoltaico collegato all'ingresso dedicato
+    # (contatti 38-39 sui CSI IN). Il cloud manda il valore già tradotto
+    # ("Presente" / "Non presente"); lo stato del contatto non è pubblicato.
+    SimpleMetricSpec(
+        "pv_presence", "Presenza fotovoltaico",
+        _make_mapper({
+            "presente": "Presente", "non presente": "Non presente", "none": None,
+        }, normalize=True),
+        configuration=True,
+    ),
+    # Gradi di incremento legati al fotovoltaico (parametro 0-5 °C, passo 1).
+    SimpleMetricSpec("pv_increment", "Incremento fotovoltaico", _parse_float, configuration=True),
     *(SimpleMetricSpec(attr, name, _parse_float, log_emoji="⏱️") for attr, name in DAILY_MODE_TIME_METRICS),
 
     # --- Passthrough: il sensore HA decide come interpretare il raw ---------
@@ -301,6 +318,8 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
 DISABLED_BY_CONFIG: dict[str, tuple[str, str]] = {
     # Senza accumulo ausiliario la sonda manda solo "---".
     "dhw_aux_storage_temp": ("dhw_aux_storage_enabled", "Disabilitato"),
+    # Senza fotovoltaico l'incremento non ha effetto.
+    "pv_increment": ("pv_presence", "Non presente"),
 }
 
 

@@ -22,7 +22,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import __version__ as ha_version
 from homeassistant.core import HomeAssistant
 
-from .api import WIRED_METRIC_NAMES
+from .api import READ_METRIC_NAMES
 from .const import INTEGRATION_VERSION
 from .metrics import ENERGY_SENSOR_TYPES, SIMPLE_METRICS
 
@@ -69,7 +69,7 @@ def _recent_changes(api) -> dict[str, Any]:
     download. Bloccante: va chiamata nell'executor. Non solleva.
     """
     changes: dict[str, Any] = {}
-    for name in WIRED_METRIC_NAMES:
+    for name in READ_METRIC_NAMES:
         if not api.has_metric(name):
             continue
         try:
@@ -137,7 +137,7 @@ async def async_get_config_entry_diagnostics(
     catalog_values = await hass.async_add_executor_job(
         _catalog_values, api, capabilities.get("metrics") or []
     )
-    # Ultimi 10 cambi delle metriche lette (~48 richieste singole).
+    # Ultimi 10 cambi delle metriche lette (~52 richieste singole).
     recent_changes = await hass.async_add_executor_job(_recent_changes, api)
 
     # Snapshot dei valori correnti: tutto già in RAM, nessuna chiamata.
@@ -180,7 +180,7 @@ async def async_get_config_entry_diagnostics(
         # Metriche lette dall'integrazione ma assenti dal catalogo del modello:
         # non vengono richieste e le entità relative non sono create.
         "metrics_not_on_model": (
-            [n for n in WIRED_METRIC_NAMES if not api.has_metric(n)]
+            [n for n in READ_METRIC_NAMES if not api.has_metric(n)]
             if api.model_metrics is not None else "catalogo non letto"
         ),
         "current_values": {

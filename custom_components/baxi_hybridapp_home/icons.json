@@ -33,6 +33,8 @@
       "dhw_storage_temperature": { "default": "mdi:thermometer" },
       "dhw_aux_storage_temperature": { "default": "mdi:thermometer" },
       "dhw_aux_storage": { "default": "mdi:water-boiler" },
+      "pv_presence": { "default": "mdi:solar-power-variant" },
+      "pv_increment": { "default": "mdi:thermometer-plus" },
       "heating_schedule_zone_1": { "default": "mdi:calendar-clock" },
       "zone1_comfort_end": { "default": "mdi:timer-sand" },
       "pdc_exit_temperature": { "default": "mdi:thermometer" },
