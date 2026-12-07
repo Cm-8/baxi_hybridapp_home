@@ -13,6 +13,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.util import dt as dt_util
 
+from custom_components.baxi_hybridapp_home import api as api_module
+from custom_components.baxi_hybridapp_home import number as number_platform
 from custom_components.baxi_hybridapp_home import sensor
 from custom_components.baxi_hybridapp_home.api import WIRED_METRIC_NAMES, _mask_url
 from custom_components.baxi_hybridapp_home.binary_sensor import BaxiConnectionBinarySensor
@@ -21,7 +23,8 @@ from custom_components.baxi_hybridapp_home.const import COMMAND_ID_BOOST_SANITAR
 from custom_components.baxi_hybridapp_home.number import BaxiBoostDurationNumber
 from custom_components.baxi_hybridapp_home.sensor import (
     DailyModeTimeSensor, DHWAuxStorageSensor, HeatingActiveSensor, HeatingRequestSensor,
-    PowerBoiler, PowerPDC, ResistancesOnSensor, WifiSignalSensor,
+    PowerBoiler, PowerPDC, PVIncrementSensor, PVPresenceSensor, ResistancesOnSensor,
+    WifiSignalSensor,
 )
 
 from .conftest import values_response
@@ -175,6 +178,30 @@ def test_aux_storage_temperature_removed_when_disabled(api, coordinator, monkeyp
     assert registry.removed == ["sensor.temp_accumulo_ausiliario"]
 
 
+def test_pv_increment_follows_configuration(api):
+    assert api.provides("pv_increment")  # configurazione non ancora letta
+    api.pv_presence = "Presente"
+    assert api.provides("pv_increment")
+    api.pv_presence = "Non presente"
+    assert not api.provides("pv_increment")
+    assert api.provides("pv_presence")  # il sensore della configurazione resta
+
+
+def test_pv_increment_removed_without_photovoltaic(api, coordinator, monkeypatch):
+    api.pv_presence = "Non presente"
+    existing = {("sensor", "baxi_pv_increment"): "sensor.incremento_fotovoltaico"}
+    created, registry = setup_sensors(api, coordinator, monkeypatch, existing)
+    assert "baxi_pv_increment" not in created and "baxi_pv_presence" in created
+    assert registry.removed == ["sensor.incremento_fotovoltaico"]
+
+
+def test_pv_sensors_not_created_on_models_without_them(api, coordinator, monkeypatch):
+    # LUNA: le metriche del fotovoltaico non sono nel catalogo.
+    api.model_metrics = frozenset(NO_FLAME)
+    created, _ = setup_sensors(api, coordinator, monkeypatch)
+    assert not {"baxi_pv_presence", "baxi_pv_increment"} & created
+
+
 # --- Boost sanitario -----------------------------------------------------------------
 
 
@@ -200,6 +227,22 @@ def test_boost_duration_is_clamped_and_written(api, coordinator, monkeypatch):
     asyncio.run(entity(BaxiBoostDurationNumber, coordinator, api).async_set_native_value(500))
     assert written == [(PARAM_ID_BOOST_MAX_DURATION, 120)]
     assert api.boost_max_duration == 120.0
+
+
+def test_boost_duration_reread_after_write(api, coordinator, monkeypatch):
+    # Letta con la configurazione (una volta l'ora): dopo l'attesa il refresh la rilegge.
+    refreshed = []
+
+    async def refresh():
+        refreshed.append(api.config_due())
+
+    coordinator.async_request_refresh = refresh
+    monkeypatch.setattr(number_platform, "WRITE_GRACE_SECONDS", 0)
+    api._config_read_at = 0.0
+    monkeypatch.setattr(api_module, "_monotonic", lambda: 10.0)  # configurazione appena letta
+    assert not api.config_due()
+    asyncio.run(entity(BaxiBoostDurationNumber, coordinator, api)._grace_refresh())
+    assert refreshed == [True]
 
 
 # --- Tempi giornalieri -------------------------------------------------------------
@@ -273,6 +316,20 @@ def test_aux_storage_sensor_is_a_diagnostic_text(api, coordinator):
     assert not s.available  # nessun valore ancora letto
     api.dhw_aux_storage_enabled = "Abilitato"
     assert s.available and s.native_value == "Abilitato"
+
+
+def test_pv_sensors_are_diagnostic(api, coordinator):
+    presence = PVPresenceSensor(coordinator, api)
+    increment = PVIncrementSensor(coordinator, api)
+    for s in (presence, increment):
+        assert s.entity_category == EntityCategory.DIAGNOSTIC
+        assert s.entity_registry_enabled_default
+        assert s.state_class is None and s.device_class is None
+        assert not s.available  # nessun valore ancora letto
+    assert presence.native_unit_of_measurement is None
+    assert increment.native_unit_of_measurement == "°C"
+    api.pv_presence, api.pv_increment = "Presente", 2.0
+    assert presence.native_value == "Presente" and increment.native_value == 2.0
 
 
 def test_wifi_signal_is_a_diagnostic_signal_strength(api, coordinator):

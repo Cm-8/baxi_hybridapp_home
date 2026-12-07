@@ -8,7 +8,7 @@ import re
 import requests
 import json
 from datetime import datetime, time, timedelta
-from time import sleep as _sleep
+from time import monotonic as _monotonic, sleep as _sleep
 from homeassistant.util import dt as dt_util
 import logging
 from zoneinfo import ZoneInfo
@@ -26,13 +26,20 @@ _LOGGER = logging.getLogger(__name__)
 # metricName dello scheduler sanitario (parsing proprio, fuori dalle tabelle di metrics.py).
 SANITARY_SCHEDULER_METRIC = "Schedulatore - Sanitario"
 # Tutte le metriche lette a ogni ciclo: semplici, scheduler sanitario, energia
-# (51 nomi; /data/lastValues ne accetta 50 per richiesta, oltre ne servono 2.
-# Si chiedono solo quelle del modello: 50 sul CSI IN SPLIT E, senza Flame status).
+# (49 nomi; /data/lastValues ne accetta 50 per richiesta, oltre ne servono 2.
+# Si chiedono solo quelle del modello: 48 sul CSI IN SPLIT E, senza Flame status).
 WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
-    [spec.metric_name for spec in SIMPLE_METRICS]
+    [spec.metric_name for spec in SIMPLE_METRICS if not spec.configuration]
     + [SANITARY_SCHEDULER_METRIC]
     + [desc.metric_name for desc in ENERGY_SENSOR_TYPES]
 ))
+# Metriche di configurazione: lette all'avvio e poi una volta l'ora, nella
+# stessa lettura multipla del ciclo (vedi fetch_all_metrics).
+CONFIG_METRIC_NAMES: tuple[str, ...] = tuple(
+    spec.metric_name for spec in SIMPLE_METRICS if spec.configuration
+)
+# Tutte le metriche lette dall'integrazione.
+READ_METRIC_NAMES: tuple[str, ...] = WIRED_METRIC_NAMES + CONFIG_METRIC_NAMES
 # Attributo dell'istanza API → metrica da cui dipende: le entità che lo leggono
 # esistono solo se il modello ha quella metrica (vedi provides()).
 METRIC_OF_ATTR: dict[str, str] = {
@@ -111,6 +118,8 @@ class BaxiHybridAppAPI:
     # fila (con le letture singole che riescono) dopo cui non la si tenta più.
     LAST_VALUES_MAX_METRICS = 50
     LAST_VALUES_MAX_FAILURES = 3
+    # Ogni quanto rileggere le metriche di configurazione (CONFIG_METRIC_NAMES).
+    CONFIG_REFRESH_SECONDS = 3600
 
     def __init__(self, username, password):
         self.username = username
@@ -193,6 +202,8 @@ class BaxiHybridAppAPI:
         self._last_values_enabled = True
         self._last_values_failures = 0
         self._bulk_samples: dict[str, dict] | None = None
+        # Ultima lettura riuscita della configurazione (time.monotonic), None = mai.
+        self._config_read_at: float | None = None
 
     def login(self):
         """Esegue il login e solleva eccezioni tipizzate.
@@ -443,7 +454,7 @@ class BaxiHybridAppAPI:
         self.model_metrics = frozenset(
             m["name"] for m in data if isinstance(m, dict) and m.get("name")
         )
-        missing = [n for n in WIRED_METRIC_NAMES if n not in self.model_metrics]
+        missing = [n for n in READ_METRIC_NAMES if n not in self.model_metrics]
         _LOGGER.debug(
             "📚 Catalogo %s: %d metriche; non presenti su questo modello: %s",
             self.thingDefinitionName or "?", len(self.model_metrics),
@@ -719,15 +730,15 @@ class BaxiHybridAppAPI:
             return
         self._apply_simple_sample(spec, raw, timestamp, json.dumps(data))
 
-    def fetch_simple_metrics(self) -> None:
-        """Applica tutte le metriche definite in SIMPLE_METRICS.
+    def _apply_simple_specs(self, specs) -> None:
+        """Applica le metriche semplici indicate.
 
         Usa i campioni della lettura multipla del ciclo (fetch_all_metrics); le
         metriche assenti, o tutte se la lettura multipla non c'è, sono lette
         singolarmente come prima. Le metriche che il modello non ha non vengono
         lette (valore None).
         """
-        for spec in SIMPLE_METRICS:
+        for spec in specs:
             if not self.has_metric(spec.metric_name):
                 setattr(self, spec.attr, None)
                 setattr(self, f"{spec.attr}_timestamp", None)
@@ -739,12 +750,40 @@ class BaxiHybridAppAPI:
                 self._apply_simple_sample(
                     spec, sample["value"], sample["timestamp"], json.dumps(sample, default=str),
                 )
+
+    def fetch_simple_metrics(self) -> None:
+        """Applica le metriche di SIMPLE_METRICS lette a ogni ciclo (non quelle di configurazione)."""
+        self._apply_simple_specs(spec for spec in SIMPLE_METRICS if not spec.configuration)
         # "Data/Ora fine modo vacanza" è calcolata dal cloud: a vacanza spenta
         # non arriva vuota ma con l'ora del suo ultimo ricalcolo (circa ogni 2
         # ore). È una data di fine valida solo a vacanza attiva.
         if self.holiday_mode != "On":
             self.holiday_mode_end = None
             self.holiday_mode_end_timestamp = None
+
+    def config_due(self) -> bool:
+        """La configurazione va (ri)letta? Mai letta, o letta più di CONFIG_REFRESH_SECONDS fa."""
+        return (
+            self._config_read_at is None
+            or _monotonic() - self._config_read_at >= self.CONFIG_REFRESH_SECONDS
+        )
+
+    def invalidate_config(self) -> None:
+        """Fa rileggere la configurazione al prossimo ciclo (dopo una scrittura di un suo parametro)."""
+        self._config_read_at = None
+
+    def fetch_config_metrics(self) -> None:
+        """Applica le metriche di configurazione (SimpleMetricSpec.configuration).
+
+        Cambiano di rado e decidono quali entità creare (DISABLED_BY_CONFIG):
+        il coordinator le legge al primo ciclo, prima della creazione delle
+        entità, e poi una volta l'ora. Se una richiesta non riesce restano i
+        valori precedenti e si ritenta al ciclo successivo.
+        """
+        failed_before = len(self._requests_failed)
+        self._apply_simple_specs(spec for spec in SIMPLE_METRICS if spec.configuration)
+        if len(self._requests_failed) == failed_before:
+            self._config_read_at = _monotonic()
 
     # ----- I vecchi fetch_<metrica> per-attributo sono stati collassati in -----
     # fetch_simple_metrics() + SIMPLE_METRICS (dispatcher tabellare, vedi sopra).
@@ -864,9 +903,14 @@ class BaxiHybridAppAPI:
         stesso. Dopo LAST_VALUES_MAX_FAILURES fallimenti di fila mentre le
         letture singole riescono, la lettura multipla viene disattivata fino al
         riavvio. Le metriche che il modello non ha (catalogo, vedi
-        fetch_model_metrics) non vengono chieste affatto.
+        fetch_model_metrics) non vengono chieste affatto. Le metriche di
+        configurazione si aggiungono alla stessa lettura solo quando vanno
+        rilette (config_due): all'avvio e poi una volta l'ora.
         """
         names = [n for n in WIRED_METRIC_NAMES if self.has_metric(n)]
+        config_due = self.config_due()
+        if config_due:
+            names += [n for n in CONFIG_METRIC_NAMES if self.has_metric(n)]
         bulk_tried = self._last_values_enabled
         self._bulk_samples = self._fetch_last_values(names) if bulk_tried else None
         bulk_failed = bulk_tried and self._bulk_samples is None
@@ -884,6 +928,8 @@ class BaxiHybridAppAPI:
         ok_before = self._requests_ok
         try:
             self.fetch_simple_metrics()
+            if config_due:
+                self.fetch_config_metrics()
             self.fetch_sanitary_scheduler()
             self.fetch_energy_metrics()
         finally:

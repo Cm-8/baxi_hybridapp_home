@@ -774,6 +774,49 @@ class DHWAuxStorageSensor(BaxiBaseSensor):
         self._attr_state_class = None
 
 
+class PVPresenceSensor(BaxiBaseSensor):
+    """Fotovoltaico collegato nella configurazione (Presente / Non presente).
+
+    Il cloud pubblica solo la configurazione, non lo stato del contatto.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator, api,
+            translation_key="pv_presence",
+            unique_id="baxi_pv_presence",
+            value_key="pv_presence",
+            unit=None,
+            device_class=None,
+        )
+        self._attr_state_class = None
+
+
+class PVIncrementSensor(BaxiBaseSensor):
+    """Incremento in gradi legato al fotovoltaico (parametro 0-5 °C).
+
+    Creato solo con il fotovoltaico presente (DISABLED_BY_CONFIG in metrics.py).
+    Nessuna device_class: è una differenza di temperatura, che in °F verrebbe
+    convertita come una temperatura assoluta.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator, api,
+            translation_key="pv_increment",
+            unique_id="baxi_pv_increment",
+            value_key="pv_increment",
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=None,
+        )
+        self._attr_state_class = None
+
+
 class WifiSignalSensor(BaxiBaseSensor):
     """Segnale WiFi del gateway dell'impianto (dBm)."""
 
@@ -938,6 +981,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         SystemModeSensor(coordinator, api),
         DHWAuxStorageTempSensor(coordinator, api),
         DHWAuxStorageSensor(coordinator, api),
+        PVPresenceSensor(coordinator, api),
+        PVIncrementSensor(coordinator, api),
         PDCExitTempSensor(coordinator, api),
         PDCReturnTempSensor(coordinator, api),
         SetpointInstantTempSensor(coordinator, api),

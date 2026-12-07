@@ -100,6 +100,8 @@
       "dhw_storage_temperature": { "name": "Temp. Accumulo Sanitario" },
       "dhw_aux_storage_temperature": { "name": "Temp. Accumulo Ausiliario" },
       "dhw_aux_storage": { "name": "Accumulo Ausiliario" },
+      "pv_presence": { "name": "Fotovoltaico" },
+      "pv_increment": { "name": "Incremento Fotovoltaico" },
       "pdc_exit_temperature": { "name": "Temp. Uscita PDC" },
       "pdc_return_temperature": { "name": "Temp. Ritorno PDC" },
       "setpoint_instant": { "name": "Setpoint Sanitario Istantaneo" },

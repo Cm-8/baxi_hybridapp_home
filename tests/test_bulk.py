@@ -5,7 +5,9 @@ from datetime import timedelta
 
 from homeassistant.util import dt as dt_util
 
-from custom_components.baxi_hybridapp_home.api import SANITARY_SCHEDULER_METRIC, WIRED_METRIC_NAMES
+from custom_components.baxi_hybridapp_home.api import (
+    CONFIG_METRIC_NAMES, READ_METRIC_NAMES, SANITARY_SCHEDULER_METRIC, WIRED_METRIC_NAMES,
+)
 from custom_components.baxi_hybridapp_home.metrics import ENERGY_SENSOR_TYPES
 
 from .conftest import values_response
@@ -25,28 +27,91 @@ def now_ms(days_ago=0):
 
 
 def fill_bulk(cloud):
-    """Lettura multipla con un valore valido per ogni metrica del ciclo."""
+    """Lettura multipla con un valore valido per ogni metrica letta."""
     ts = now_ms()
-    cloud.last_values = {n: ("1", ts) for n in WIRED_METRIC_NAMES}
+    cloud.last_values = {n: ("1", ts) for n in READ_METRIC_NAMES}
     cloud.last_values[SANITARY_SCHEDULER_METRIC] = (SCHEDULE, ts)
     for desc in ENERGY_SENSOR_TYPES:
         cloud.last_values[desc.metric_name] = ("12,5", ts)
+    cloud.last_values["Presenza fotovoltaico"] = ("Presente", ts)
+    cloud.last_values["Incremento fotovoltaico"] = ("2.0", ts)
 
 
 def single_calls(cloud):
     return [name for kind, name in cloud.calls if kind == "values"]
 
 
+def requested(cloud):
+    """Nomi chiesti in ogni lettura multipla."""
+    return [names for kind, names in cloud.calls if kind == "lastValues"]
+
+
 def test_whole_cycle_in_one_request(api, cloud):
-    # Catalogo del CSI IN SPLIT E (senza Flame status): 50 metriche, una richiesta.
-    api.model_metrics = frozenset(HYBRID_METRICS)
+    # Catalogo del CSI IN SPLIT E (senza Flame status): 48 metriche a ogni
+    # ciclo, una richiesta. La configurazione è già stata letta.
+    api.model_metrics = frozenset(HYBRID_METRICS + list(CONFIG_METRIC_NAMES))
     fill_bulk(cloud)
     api.fetch_all_metrics()
+    cloud.calls.clear()
+    api.reset_request_stats()
+    api.fetch_all_metrics()
+    assert len(HYBRID_METRICS) == 48
     assert cloud.calls == [("lastValues", HYBRID_METRICS)]
     assert api.request_stats() == (1, [])
     assert api.temp_ext == 1.0
     assert api.sanitary_scheduler_status == "ok"
     assert all(getattr(api, d.key) == 12.5 for d in ENERGY_SENSOR_TYPES)
+
+
+def test_configuration_read_at_start_and_then_hourly(api, cloud):
+    api.model_metrics = frozenset(HYBRID_METRICS + list(CONFIG_METRIC_NAMES))
+    fill_bulk(cloud)
+    # Primo ciclo: configurazione nella stessa lettura multipla (48 + 4 = 2 richieste).
+    api.fetch_all_metrics()
+    assert requested(cloud) == [(HYBRID_METRICS + list(CONFIG_METRIC_NAMES))[:50],
+                                (HYBRID_METRICS + list(CONFIG_METRIC_NAMES))[50:]]
+    assert not single_calls(cloud)
+    assert api.pv_presence == "Presente" and api.pv_increment == 2.0
+    # Entro l'ora: configurazione non richiesta, valori conservati.
+    cloud.calls.clear()
+    api.fetch_all_metrics()
+    assert requested(cloud) == [HYBRID_METRICS]
+    assert api.pv_presence == "Presente" and api.pv_increment == 2.0
+    # Passata l'ora: riletta.
+    api._config_read_at -= api.CONFIG_REFRESH_SECONDS
+    cloud.last_values["Presenza fotovoltaico"] = ("Non presente", now_ms())
+    cloud.calls.clear()
+    api.fetch_all_metrics()
+    assert any("Presenza fotovoltaico" in names for names in requested(cloud))
+    assert api.pv_presence == "Non presente"
+
+
+def test_configuration_retried_until_read(api, cloud):
+    api.model_metrics = frozenset(HYBRID_METRICS + list(CONFIG_METRIC_NAMES))
+    fill_bulk(cloud)
+    for name in CONFIG_METRIC_NAMES:
+        del cloud.last_values[name]  # assenti dalla risposta, lettura singola fallita
+    api.pv_presence = "Presente"
+    api.fetch_all_metrics()
+    assert set(single_calls(cloud)) == set(CONFIG_METRIC_NAMES)
+    assert api.pv_presence == "Presente"  # valore precedente conservato
+    assert api.config_due()
+    cloud["Presenza fotovoltaico"] = values_response("Non presente")
+    cloud["Incremento fotovoltaico"] = values_response("3.0")
+    cloud["Sanitario - Abilitazione accumulo ausiliario"] = values_response("Abilitato")
+    cloud["Sanitario - Tempo max boost"] = values_response("60.0")
+    api.fetch_all_metrics()
+    assert api.pv_presence == "Non presente" and api.pv_increment == 3.0
+    assert not api.config_due()
+
+
+def test_model_without_configuration_metrics(api, cloud):
+    # LUNA: nessuna metrica di configurazione nel catalogo, nessuna richiesta.
+    api.model_metrics = frozenset(HYBRID_METRICS)
+    fill_bulk(cloud)
+    api.fetch_all_metrics()
+    assert requested(cloud) == [HYBRID_METRICS] and not single_calls(cloud)
+    assert api.pv_presence is None and not api.config_due()
 
 
 def test_null_plant_mode_in_bulk_is_automatico(api, cloud):
@@ -111,7 +176,7 @@ def test_bulk_failure_falls_back_to_single_reads(api, cloud):
     # cloud.last_values = None: la lettura multipla fallisce, tutto come prima.
     cloud["Temperatura esterna"] = values_response("21.5")
     api.fetch_all_metrics()
-    assert set(single_calls(cloud)) == set(WIRED_METRIC_NAMES)
+    assert set(single_calls(cloud)) == set(READ_METRIC_NAMES)
     assert api.temp_ext == 21.5
 
 
