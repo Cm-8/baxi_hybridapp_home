@@ -2,12 +2,12 @@
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.baxi_hybridapp_home import climate
@@ -229,6 +229,7 @@ def test_thermostat_follows_the_schedule_in_automatico(api, thermostat):
     assert thermostat.extra_state_attributes["comfort_fino_alle"] is None
     assert thermostat.supported_features == (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     )
     assert thermostat.preset_modes == ["none", "comfort", "eco"]
 
@@ -298,13 +299,194 @@ def test_thermostat_without_values_is_unavailable(api, coordinator):
     assert not BaxiZone1Climate(coordinator, api).available
 
 
-def test_thermostat_is_read_only(thermostat):
-    for call in (thermostat.async_set_temperature(temperature=22),
-                 thermostat.async_set_hvac_mode(HVACMode.OFF),
-                 thermostat.async_set_preset_mode("comfort")):
-        with pytest.raises(ServiceValidationError) as err:
-            asyncio.run(call)
-        assert err.value.translation_key == "climate_read_only"
+# --- Scritture del termostato --------------------------------------------------
+
+
+LUNA_COMMANDS = [
+    {"id": "c-auto", "name": "Automatico - Zona 1"},
+    {"id": "c-eco", "name": "Risparmio - Zona 1"},
+    {"id": "c-comfort", "name": "Comfort - Zona 1"},
+    {"id": "c-off", "name": "Spento - Zona 1"},
+    {"id": "c-other", "name": "Automatico - Zona 2"},
+]
+LUNA_PARAMETERS = [
+    {"id": "p-set", "name": "setPointComfortZona1", "type": "FLOAT"},
+    {"id": "p-end", "name": "durataComfortZona1", "type": "DATE"},
+]
+HYBRID_PARAMETERS = [
+    {"id": "h-set", "name": "Set-point comfort zona 1", "type": "FLOAT"},
+    {"id": "h-end", "name": "Durata comfort zona 1", "type": "DATE"},
+]
+
+
+@pytest.fixture
+def writes(api, monkeypatch):
+    """Cataloghi del modello simulati e scritture registrate in ordine."""
+    api.thingDefinitionId = "def-1"
+    catalogs = {"commands": LUNA_COMMANDS, "configurationParameters": LUNA_PARAMETERS}
+    gets = []
+
+    def get(url):
+        gets.append(url)
+        return catalogs.get(url.rsplit("/", 1)[-1])
+
+    done = []
+    monkeypatch.setattr(api, "_http_get_json", get)
+    monkeypatch.setattr(api, "send_command", lambda cid: done.append(("cmd", cid)) or True)
+    monkeypatch.setattr(
+        api, "set_configuration_parameter",
+        lambda pid, value: done.append((pid, value)) or True,
+    )
+    return SimpleNamespace(done=done, gets=gets, catalogs=catalogs)
+
+
+class FakeHass:
+    def __init__(self):
+        self.tasks = 0
+
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
+
+    def async_create_task(self, coro):
+        coro.close()  # il refresh differito non serve nei test
+        self.tasks += 1
+
+
+def writable(entity):
+    entity.hass, entity.entity_id = FakeHass(), "climate.test"
+    entity.async_write_ha_state = lambda: None
+    return entity
+
+
+def test_zone1_ids_resolved_by_name_once(api, writes):
+    assert api.set_zone1_mode("Risparmio") and api.set_zone1_mode("Spento")
+    assert writes.done == [("cmd", "c-eco"), ("cmd", "c-off")]
+    assert len(writes.gets) == 2  # cataloghi letti una volta sola
+
+
+def test_zone1_ids_with_the_hybrid_parameter_names(api, writes):
+    writes.catalogs["configurationParameters"] = HYBRID_PARAMETERS
+    assert api.set_zone1_setpoint(21)
+    assert writes.done == [("h-set", 21.0)]
+
+
+def test_zone1_catalog_not_read_retries_next_time(api, writes):
+    writes.catalogs.pop("commands")
+    assert not api.set_zone1_mode("Comfort")
+    assert writes.done == []
+    writes.catalogs["commands"] = LUNA_COMMANDS
+    assert api.set_zone1_mode("Comfort")
+    assert writes.done == [("cmd", "c-comfort")]
+
+
+def test_comfort_writes_temperature_and_end_before_the_command(api, writes):
+    end = at(12, 17)
+    assert api.start_zone1_comfort(22.5, end)
+    assert writes.done == [
+        ("p-set", 22.5), ("p-end", int(end.timestamp() * 1000)), ("cmd", "c-comfort"),
+    ]
+
+
+def test_comfort_without_temperature_keeps_the_setpoint(api, writes):
+    assert api.start_zone1_comfort(None, at(12, 17))
+    assert [w[0] for w in writes.done] == ["p-end", "cmd"]
+
+
+def test_comfort_stops_at_the_first_failed_write(api, writes, monkeypatch):
+    monkeypatch.setattr(api, "set_configuration_parameter", lambda pid, value: False)
+    assert not api.start_zone1_comfort(22.5, at(12, 17))
+    assert writes.done == []  # nessun comando senza temperatura e fine
+
+
+def test_comfort_end_is_the_next_schedule_change(api):
+    api.zone1_schedule_next_change = at(12, 17)
+    assert climate.comfort_end(api, at(12, 10)) == at(12, 17)
+
+
+@pytest.mark.parametrize("next_change", [None, "passato"])
+def test_comfort_end_falls_back_to_midnight(api, next_change):
+    api.zone1_schedule_next_change = at(12, 9) if next_change else None
+    assert climate.comfort_end(api, at(12, 10)) == at(13, 0)
+
+
+def test_set_temperature_in_automatico_starts_comfort_until_next_slot(api, writes, thermostat):
+    next_slot = datetime.now(SCHEDULE_TZ).replace(microsecond=0) + timedelta(hours=3)
+    api.zone1_mode, api.zone1_schedule_next_change = "Automatico", next_slot
+    t = writable(thermostat)
+    asyncio.run(t.async_set_temperature(temperature=22.3))  # arrotondata a 22,5
+    assert writes.done == [
+        ("p-set", 22.5), ("p-end", int(next_slot.timestamp() * 1000)), ("cmd", "c-comfort"),
+    ]
+    assert (api.zone1_mode, api.zone1_comfort_setpoint, api.zone1_comfort_end) == (
+        "Comfort", 22.5, next_slot,
+    )
+    assert t.hvac_mode == HVACMode.HEAT and t.target_temperature == 22.5
+    assert t.hass.tasks == 1  # refresh differito
+
+
+def test_set_temperature_in_comfort_changes_only_the_temperature(api, writes, thermostat):
+    api.zone1_mode, api.zone1_comfort_end = "Comfort", at(12, 19)
+    asyncio.run(writable(thermostat).async_set_temperature(temperature=21))
+    assert writes.done == [("p-set", 21.0)]
+    assert api.zone1_comfort_end == at(12, 19)
+
+
+def test_set_temperature_with_the_zone_off(api, writes, thermostat):
+    api.zone1_mode = "Spento"
+    with pytest.raises(ServiceValidationError) as err:
+        asyncio.run(writable(thermostat).async_set_temperature(temperature=21))
+    assert err.value.translation_key == "zone1_off"
+    assert writes.done == []
+    # Con la modalità heat nella stessa chiamata la zona si accende in Comfort.
+    asyncio.run(writable(thermostat).async_set_temperature(
+        temperature=21, hvac_mode=HVACMode.HEAT,
+    ))
+    assert writes.done[-1] == ("cmd", "c-comfort")
+
+
+@pytest.mark.parametrize(
+    ("call", "arg", "command"),
+    [("async_set_hvac_mode", HVACMode.OFF, "c-off"),
+     ("async_set_preset_mode", "eco", "c-eco"),
+     ("async_set_preset_mode", "none", "c-auto")],
+)
+def test_modes_send_one_command(api, writes, thermostat, call, arg, command):
+    api.zone1_mode, api.zone1_comfort_end = "Comfort", at(12, 19)
+    asyncio.run(getattr(writable(thermostat), call)(arg))
+    assert writes.done == [("cmd", command)]
+    assert api.zone1_comfort_end is None
+
+
+def test_heat_and_comfort_preset_start_comfort(api, writes, thermostat):
+    api.zone1_mode, api.zone1_schedule_next_change = "Automatico", None
+    asyncio.run(writable(thermostat).async_set_preset_mode("comfort"))
+    assert [w[0] for w in writes.done] == ["p-end", "cmd"]  # temperatura invariata
+    assert api.zone1_mode == "Comfort"
+    writes.done.clear()
+    asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.HEAT))
+    assert writes.done == []  # già in heat
+
+
+def test_turn_on_and_off(api, writes, thermostat):
+    api.zone1_mode = "Spento"
+    asyncio.run(writable(thermostat).async_turn_on())
+    asyncio.run(writable(thermostat).async_turn_off())
+    assert writes.done == [("cmd", "c-auto"), ("cmd", "c-off")]
+
+
+def test_same_mode_sends_nothing(api, writes, thermostat):
+    api.zone1_mode = "Automatico"
+    asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.AUTO))
+    assert writes.done == []
+
+
+def test_rejected_write_raises_and_keeps_the_state(api, writes, thermostat, monkeypatch):
+    monkeypatch.setattr(api, "send_command", lambda cid: False)
+    api.zone1_mode = "Automatico"
+    with pytest.raises(HomeAssistantError) as err:
+        asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.OFF))
+    assert err.value.translation_key == "zone1_failed"
+    assert api.zone1_mode == "Automatico"
 
 
 def test_comfort_end_sensor(api, coordinator):

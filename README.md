@@ -87,10 +87,13 @@ Readings may partly work; the controls use model-specific commands and may not. 
 
 The configuration values (**Accumulo Ausiliario**, **Fotovoltaico**, **Incremento Fotovoltaico** and **Durata Boost Sanitario**) change rarely: they are read at startup and then once an hour, not at every update. After a change of **Durata Boost Sanitario** from Home Assistant the value is read again with the next update.
 
-### 🌡️ Zone 1 Thermostat (pre-release, read-only)
+### 🌡️ Zone 1 Thermostat (pre-release)
 For systems where the zone 1 weekly schedule drives the heating, such as the LUNA IN PLUS boilers ([#27](https://github.com/Cm-8/baxi_hybridapp_home/issues/27)). These entities are created only when the system reports at least one zone managed by the app (configuration value "Numero zone"): on the hybrid systems seen so far it is 0, the schedule keeps its factory values and the heating follows the Wi-Fi control panel, so the zone entities are not created and their values are not read. Only zone 1 is handled.
 
-- **Termostato Zona 1** — climate entity: room temperature; mode (Automatico = auto, Comfort and Risparmio = heat, Spento = off) with a preset (comfort, eco for Risparmio, none); requested temperature (the current slot of the schedule in Automatico, the zone setpoint in Comfort and Risparmio); action (heating or idle, from the heating running signal where the system has it). On gas boilers (models that publish the flame status) the action comes from the flame: lit without a hot water draw = heating, and the flame status is shown in the `fiamma` attribute. Changing temperature, mode or preset is not supported yet.
+- **Termostato Zona 1** — climate entity: room temperature; mode (Automatico = auto, Comfort and Risparmio = heat, Spento = off) with a preset (comfort, eco for Risparmio, none); requested temperature (the current slot of the schedule in Automatico, the zone setpoint in Comfort and Risparmio); action (heating or idle, from the heating running signal where the system has it). On gas boilers (models that publish the flame status) the action comes from the flame: lit without a hot water draw = heating, and the flame status is shown in the `fiamma` attribute. Controls (being tested on the field):
+  - **auto** → Automatico, **off** → Spento, preset **eco** → Risparmio, preset **none** → Automatico;
+  - **heat** or preset **comfort** → Comfort until the next change of the schedule, at the current Comfort temperature;
+  - **changing the temperature** → Comfort at that temperature until the next change of the schedule, then the boiler goes back to Automatico and follows the schedule again; if a Comfort is already active only its temperature changes. Not possible with the zone off. Without a known next change the Comfort lasts until midnight.
 - **Programma Riscaldamento Zona 1** — temperature of the current schedule slot, with the next change, the temperature outside the slots and today's slots as attributes.
 - **Fine Comfort Zona 1** — end time of the active Comfort; unknown when no Comfort is active.
 

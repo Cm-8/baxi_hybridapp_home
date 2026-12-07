@@ -192,8 +192,11 @@
     "holiday_end_required": {
       "message": "Imposta prima una data di fine futura in Modo Vacanza Fine, poi attiva lo switch."
     },
-    "climate_read_only": {
-      "message": "Il termostato per ora è in sola lettura: cambia temperatura e modalità dall'app Baxi."
+    "zone1_off": {
+      "message": "La zona 1 è spenta: accendila (automatico o riscaldamento) prima di impostare una temperatura."
+    },
+    "zone1_failed": {
+      "message": "Modifica della zona 1 ({action}) non riuscita: il cloud Baxi non ha accettato la richiesta."
     },
     "holiday_on_failed": {
       "message": "Attivazione del modo vacanza non riuscita: il cloud Baxi non ha accettato la richiesta."

@@ -28,6 +28,17 @@ _LOGGER = logging.getLogger(__name__)
 SANITARY_SCHEDULER_METRIC = "Schedulatore - Sanitario"
 # Programma settimanale del riscaldamento della zona 1 (parsing in schedule.py).
 HEATING_SCHEDULE_METRIC = "Riscaldamento - Zona 1"
+# Comandi e parametri della zona 1 nei cataloghi del modello: comandi con gli
+# stessi nomi su ibridi e LUNA (ID diversi), parametri con nomi diversi
+# (prima il nome della LUNA, poi quello degli ibridi).
+ZONE1_COMMAND_NAMES = {
+    "Automatico": "Automatico - Zona 1",
+    "Risparmio": "Risparmio - Zona 1",
+    "Comfort": "Comfort - Zona 1",
+    "Spento": "Spento - Zona 1",
+}
+ZONE1_SETPOINT_PARAMS = ("setPointComfortZona1", "Set-point comfort zona 1")
+ZONE1_COMFORT_END_PARAMS = ("durataComfortZona1", "Durata comfort zona 1")
 # Tutte le metriche lette a ogni ciclo: semplici, scheduler sanitario e del
 # riscaldamento, energia (53 nomi; /data/lastValues ne accetta 50 per
 # richiesta, oltre ne servono 2. Si chiedono solo quelle del modello e non
@@ -164,6 +175,9 @@ class BaxiHybridAppAPI:
         # Catalogo completo, riusato da fetch_capabilities: è statico per
         # modello e scaricarlo di nuovo rallenta l'avvio con il debug attivo.
         self._metric_catalog: list | None = None
+        # ID dei comandi e dei parametri della zona 1, cercati per nome nei
+        # cataloghi del modello alla prima scrittura (vedi _zone1_ids).
+        self._zone1_id_cache: dict | None = None
 
         # Metriche "semplici": un attributo + timestamp per ciascuna voce della
         # tabella SIMPLE_METRICS (definita a livello modulo). Aggiungerne una
@@ -1413,3 +1427,83 @@ class BaxiHybridAppAPI:
             return True
         _LOGGER.error("❌ Errore PUT parametro %s → %s", parameter_id, response.text)
         return False
+
+    # 🌡️ Scritture della zona 1 (termostato)
+    def _zone1_ids(self) -> dict | None:
+        """ID dei comandi e dei parametri della zona 1 per questo modello.
+
+        Stessi nomi dei comandi su ibridi e LUNA ma ID diversi, e parametri con
+        nomi diversi (ZONE1_*_PARAMS): si cercano per nome nei cataloghi del
+        modello alla prima scrittura e si tengono fino al riavvio. Ritorna
+        None se i cataloghi non si leggono (si ritenta alla scrittura dopo).
+        """
+        if self._zone1_id_cache is not None:
+            return self._zone1_id_cache
+        if not self.thingDefinitionId:
+            return None
+        base = f"{self.BASE_URL}/inventory/thingDefinitions/{self.thingDefinitionId}"
+        commands = self._http_get_json(f"{base}/commands")
+        parameters = self._http_get_json(f"{base}/configurationParameters")
+        if not isinstance(commands, list) or not isinstance(parameters, list):
+            _LOGGER.warning("⚠️ Cataloghi comandi/parametri del modello non disponibili")
+            return None
+        command_ids = {
+            c.get("name"): c.get("id") for c in commands if isinstance(c, dict)
+        }
+        parameter_ids = {
+            p.get("name"): p.get("id") for p in parameters if isinstance(p, dict)
+        }
+        ids = {
+            "commands": {
+                mode: command_ids.get(name)
+                for mode, name in ZONE1_COMMAND_NAMES.items()
+            },
+            "setpoint": next(
+                (parameter_ids[n] for n in ZONE1_SETPOINT_PARAMS if parameter_ids.get(n)), None
+            ),
+            "comfort_end": next(
+                (parameter_ids[n] for n in ZONE1_COMFORT_END_PARAMS if parameter_ids.get(n)), None
+            ),
+        }
+        _LOGGER.debug("🌡️ ID zona 1 del modello %s: %s", self.thingDefinitionName or "?", ids)
+        self._zone1_id_cache = ids
+        return ids
+
+    def set_zone1_mode(self, mode: str) -> bool:
+        """Invia il comando del modo zona 1 ("Automatico", "Risparmio", "Comfort", "Spento")."""
+        ids = self._zone1_ids()
+        command_id = ids["commands"].get(mode) if ids else None
+        if not command_id:
+            _LOGGER.error("❌ Comando '%s' della zona 1 non trovato nel catalogo del modello", mode)
+            return False
+        _LOGGER.info("🌡️ Zona 1 → %s", mode)
+        return self.send_command(command_id)
+
+    def set_zone1_setpoint(self, temperature: float) -> bool:
+        """Scrive la temperatura del Comfort della zona 1 (°C)."""
+        ids = self._zone1_ids()
+        parameter_id = ids.get("setpoint") if ids else None
+        if not parameter_id:
+            _LOGGER.error("❌ Parametro setpoint comfort zona 1 non trovato nel catalogo del modello")
+            return False
+        return self.set_configuration_parameter(parameter_id, float(temperature))
+
+    def start_zone1_comfort(self, temperature: float | None, end: datetime) -> bool:
+        """Avvia il Comfort della zona 1 fino a `end`, con la temperatura data.
+
+        Prima temperatura e ora di fine, poi il comando: se la caldaia le legge
+        all'arrivo del comando, il Comfort parte già con i valori giusti e non
+        con quelli salvati prima (la fine salvata può essere già passata).
+        `temperature` None = temperatura del Comfort invariata. La fine è un
+        parametro DATE come la fine vacanza: epoch in ms, come numero.
+        """
+        ids = self._zone1_ids()
+        if not ids or not ids.get("comfort_end"):
+            _LOGGER.error("❌ Parametro durata comfort zona 1 non trovato nel catalogo del modello")
+            return False
+        if temperature is not None and not self.set_zone1_setpoint(temperature):
+            return False
+        end_ms = int(end.timestamp() * 1000)
+        if not self.set_configuration_parameter(ids["comfort_end"], end_ms):
+            return False
+        return self.set_zone1_mode("Comfort")

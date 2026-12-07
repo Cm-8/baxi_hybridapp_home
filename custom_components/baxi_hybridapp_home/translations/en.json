@@ -192,8 +192,11 @@
     "holiday_end_required": {
       "message": "Set a future end date in Holiday mode end first, then turn on the switch."
     },
-    "climate_read_only": {
-      "message": "The thermostat is read-only for now: change temperature and mode in the Baxi app."
+    "zone1_off": {
+      "message": "Zone 1 is off: turn it on (auto or heat) before setting a temperature."
+    },
+    "zone1_failed": {
+      "message": "Changing zone 1 ({action}) failed: the Baxi cloud did not accept the request."
     },
     "holiday_on_failed": {
       "message": "Turning on holiday mode failed: the Baxi cloud did not accept the request."

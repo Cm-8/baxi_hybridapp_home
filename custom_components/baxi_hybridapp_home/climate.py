@@ -1,5 +1,5 @@
 """
-Climate platform for Baxi Hybrid App — termostato della zona 1, per ora in sola lettura (#27).
+Climate platform for Baxi Hybrid App — termostato della zona 1 (#27).
 
 - Temperatura attuale: "Zona 1 - Temperatura ambiente" (api.temp_int).
 - Modalità: "Modo zona 1" → Automatico = auto (segue il programma),
@@ -20,16 +20,26 @@ entità (stesso unique_id) con il comportamento scelto dai dati del modello:
   fiamma accesa senza prelievo di acqua calda ("Sanitario on") e attributo
   `fiamma`.
 
-Cambiare temperatura, modalità o preset solleva un errore tradotto: le
-scritture (Comfort con setpoint e durata, comandi della zona) arriveranno dopo
-le prove sul campo.
+Scritture (dalla 0.10.0-beta.4, da verificare sul campo):
+- auto → comando Automatico, off → Spento, preset eco → Risparmio,
+  preset none → Automatico;
+- heat / preset comfort → Comfort fino alla prossima fascia del programma,
+  con la temperatura del Comfort invariata;
+- cambio di temperatura: in Comfort solo la temperatura (l'ora di fine resta);
+  altrimenti Comfort con quella temperatura fino alla prossima fascia, poi la
+  caldaia torna da sola ad Automatico e al programma. A zona spenta: errore.
+Senza una prossima fascia nota il Comfort dura fino a mezzanotte (ora italiana).
 
 custom_components/baxi_hybridapp_home/climate.py
 """
 
+import asyncio
 import logging
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
@@ -38,18 +48,25 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.const import (
+    ATTR_TEMPERATURE,
+    PRECISION_HALVES,
+    PRECISION_TENTHS,
+    UnitOfTemperature,
+)
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
-from .const import DOMAIN
+from .const import DOMAIN, WRITE_GRACE_SECONDS
 from .device import async_add_provided_entities, build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
-# Per ora sola lettura (nessuna scrittura sul device).
-PARALLEL_UPDATES = 0
+# Scrive sul device: una scrittura alla volta.
+PARALLEL_UPDATES = 1
+
+_TZ = ZoneInfo("Europe/Rome")
 
 # Modo zona 1 (stringhe del mapper in metrics.py) → modalità e preset HA.
 _HVAC_MODE_OF_ZONE_MODE = {
@@ -64,17 +81,30 @@ _PRESET_OF_ZONE_MODE = {
     "Risparmio": PRESET_ECO,
     "Spento": PRESET_NONE,
 }
+# Modi che si impostano con un solo comando (il Comfort ha anche la fine).
+_ZONE_MODE_OF_HVAC_MODE = {HVACMode.AUTO: "Automatico", HVACMode.OFF: "Spento"}
+_ZONE_MODE_OF_PRESET = {PRESET_NONE: "Automatico", PRESET_ECO: "Risparmio"}
 
 
-def _read_only_error() -> ServiceValidationError:
-    return ServiceValidationError(
-        translation_domain=DOMAIN,
-        translation_key="climate_read_only",
-    )
+def comfort_end(api, now: datetime | None = None) -> datetime:
+    """Fine di un Comfort avviato da HA: la prossima fascia del programma.
+
+    Senza un prossimo cambio noto (programma non letto) o con uno già passato:
+    la mezzanotte successiva, come la fine a riposo pubblicata dalla caldaia.
+    """
+    now = (now or datetime.now(_TZ)).astimezone(_TZ)
+    next_change = getattr(api, "zone1_schedule_next_change", None)
+    if isinstance(next_change, datetime) and next_change > now:
+        return next_change
+    return datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), _TZ)
+
+
+def _round_half(value: float) -> float:
+    return round(float(value) * 2) / 2
 
 
 class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
-    """Termostato della zona 1 in sola lettura."""
+    """Termostato della zona 1."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "zone_1"
@@ -86,10 +116,11 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
     _attr_max_temp = 30.0
     _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT, HVACMode.OFF]
     _attr_preset_modes = [PRESET_NONE, PRESET_COMFORT, PRESET_ECO]
-    # TARGET_TEMPERATURE serve a mostrare la temperatura richiesta, PRESET_MODE
-    # a distinguere Comfort e Risparmio (entrambi heat).
     _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
     )
     # L'entità esiste solo se il modello ha il programma della zona 1.
     _source_attr = "zone1_schedule_temp"
@@ -149,22 +180,118 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
     @property
     def extra_state_attributes(self) -> dict:
         # L'API azzera la fine del Comfort fuori dal Comfort.
-        comfort_end = self._api.zone1_comfort_end
+        comfort_end_at = self._api.zone1_comfort_end
         return {
             "modo_zona": self._api.zone1_mode,
             "temperatura_programmata": self._api.zone1_schedule_temp,
             "setpoint_zona": self._api.zone1_comfort_setpoint,
-            "comfort_fino_alle": comfort_end.isoformat() if comfort_end else None,
+            "comfort_fino_alle": comfort_end_at.isoformat() if comfort_end_at else None,
         }
 
+    # ── Scritture ──────────────────────────────────────────────────────────
     async def async_set_temperature(self, **kwargs) -> None:
-        raise _read_only_error()
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        temperature = kwargs.get(ATTR_TEMPERATURE)
+        if hvac_mode == HVACMode.OFF or temperature is None:
+            if hvac_mode is not None:
+                await self.async_set_hvac_mode(hvac_mode)
+            return
+        temperature = _round_half(temperature)
+        mode = self._api.zone1_mode
+        if mode == "Spento" and hvac_mode is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="zone1_off",
+            )
+        if mode == "Comfort":
+            # Comfort già attivo: cambia solo la temperatura, l'ora di fine resta.
+            await self._write(
+                "temperature", self._api.set_zone1_setpoint, temperature,
+            )
+            self._api.zone1_comfort_setpoint = temperature
+        else:
+            await self._start_comfort(temperature)
+        self._after_write()
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        raise _read_only_error()
+        zone_mode = _ZONE_MODE_OF_HVAC_MODE.get(hvac_mode)
+        if zone_mode is not None:
+            await self._set_zone_mode(zone_mode)
+        elif hvac_mode == HVACMode.HEAT:
+            if self._api.zone1_mode in ("Comfort", "Risparmio"):
+                return  # già in heat
+            await self._start_comfort(None)
+            self._after_write()
+        else:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_option",
+                translation_placeholders={"option": str(hvac_mode)},
+            )
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        raise _read_only_error()
+        zone_mode = _ZONE_MODE_OF_PRESET.get(preset_mode)
+        if zone_mode is not None:
+            await self._set_zone_mode(zone_mode)
+        elif preset_mode == PRESET_COMFORT:
+            if self._api.zone1_mode == "Comfort":
+                return
+            await self._start_comfort(None)
+            self._after_write()
+        else:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_option",
+                translation_placeholders={"option": str(preset_mode)},
+            )
+
+    async def async_turn_on(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.AUTO)
+
+    async def async_turn_off(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.OFF)
+
+    async def _set_zone_mode(self, zone_mode: str) -> None:
+        if self._api.zone1_mode == zone_mode:
+            return
+        await self._write(zone_mode, self._api.set_zone1_mode, zone_mode)
+        self._api.zone1_mode = zone_mode
+        if zone_mode != "Comfort":
+            self._api.zone1_comfort_end = None
+        self._after_write()
+
+    async def _start_comfort(self, temperature: float | None) -> None:
+        end = comfort_end(self._api)
+        await self._write(
+            "Comfort", self._api.start_zone1_comfort, temperature, end,
+        )
+        _LOGGER.info(
+            "🌡️ Zona 1: Comfort%s fino alle %s",
+            f" a {temperature} °C" if temperature is not None else "",
+            end.strftime("%d/%m %H:%M"),
+        )
+        self._api.zone1_mode = "Comfort"
+        self._api.zone1_comfort_end = end
+        if temperature is not None:
+            self._api.zone1_comfort_setpoint = temperature
+
+    async def _write(self, action: str, func, *args) -> None:
+        ok = await self.hass.async_add_executor_job(func, *args)
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="zone1_failed",
+                translation_placeholders={"action": action},
+            )
+
+    def _after_write(self) -> None:
+        # Optimistic + refresh differito (il device ri-pubblica con ritardo).
+        self.async_write_ha_state()
+        self.hass.async_create_task(self._grace_refresh())
+
+    async def _grace_refresh(self) -> None:
+        await asyncio.sleep(WRITE_GRACE_SECONDS)
+        await self.coordinator.async_request_refresh()
 
 
 class BaxiZone1GasClimate(BaxiZone1Climate):
