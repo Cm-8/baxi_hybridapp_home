@@ -10,8 +10,15 @@ Climate platform for Baxi Hybrid App — termostato della zona 1, per ora in sol
   che è la temperatura in vigore nella zona (segue anche il programma, il
   Risparmio e il Comfort, con 10-16 s di ritardo dopo un cambio di modo).
 - Azione: dal riscaldamento in corso ("Riscaldamento per counter"), dove il
-  modello lo pubblica; sulle caldaie (LUNA) dalla fiamma accesa senza
-  prelievo di acqua calda ("Sanitario on").
+  modello lo pubblica.
+
+Creato solo con zone gestite dall'app ("Numero zone" ≥ 1, DISABLED_BY_CONFIG):
+le caldaie LUNA sì, gli ibridi no (la zona la gestisce il pannello). Una sola
+entità (stesso unique_id) con il comportamento scelto dai dati del modello:
+- BaxiZone1Climate: comune a tutti i modelli;
+- BaxiZone1GasClimate: modelli con la fiamma (caldaie a gas): azione dalla
+  fiamma accesa senza prelievo di acqua calda ("Sanitario on") e attributo
+  `fiamma`.
 
 Cambiare temperatura, modalità o preset solleva un errore tradotto: le
 scritture (Comfort con setpoint e durata, comandi della zona) arriveranno dopo
@@ -137,15 +144,6 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
             return HVACAction.HEATING
         if active == "Off":
             return HVACAction.IDLE
-        # Caldaie senza "Riscaldamento per counter": la fiamma si accende anche
-        # per l'acqua calda, che si riconosce da "Sanitario on".
-        flame = getattr(self._api, "flame_status", None)
-        if flame == "On":
-            if getattr(self._api, "sanitary_on", None) == "On":
-                return HVACAction.IDLE
-            return HVACAction.HEATING
-        if flame == "Off":
-            return HVACAction.IDLE
         return None
 
     @property
@@ -169,9 +167,38 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
         raise _read_only_error()
 
 
+class BaxiZone1GasClimate(BaxiZone1Climate):
+    """Termostato della zona 1 sulle caldaie a gas (modelli con la fiamma, es. LUNA).
+
+    Senza "Riscaldamento per counter" l'azione viene dalla fiamma: si accende
+    anche per l'acqua calda, che si riconosce da "Sanitario on". Home
+    Assistant mostra l'azione "riscaldamento" con l'icona della fiamma.
+    """
+
+    @property
+    def hvac_action(self) -> HVACAction | None:
+        action = super().hvac_action
+        if action is not None:
+            return action
+        flame = getattr(self._api, "flame_status", None)
+        if flame == "On":
+            if getattr(self._api, "sanitary_on", None) == "On":
+                return HVACAction.IDLE
+            return HVACAction.HEATING
+        if flame == "Off":
+            return HVACAction.IDLE
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {**super().extra_state_attributes, "fiamma": self._api.flame_status}
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     api = entry.runtime_data.api
     coordinator = entry.runtime_data.coordinator
+    # Stessa entità (unique_id) per tutti i modelli: cambia solo il comportamento.
+    cls = BaxiZone1GasClimate if api.provides("flame_status") else BaxiZone1Climate
     async_add_provided_entities(
-        hass, api, "climate", [BaxiZone1Climate(coordinator, api)], async_add_entities,
+        hass, api, "climate", [cls(coordinator, api)], async_add_entities,
     )

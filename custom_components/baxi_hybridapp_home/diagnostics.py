@@ -22,7 +22,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import __version__ as ha_version
 from homeassistant.core import HomeAssistant
 
-from .api import READ_METRIC_NAMES
+from .api import READ_METRIC_NAMES, WIRED_METRIC_NAMES
 from .const import INTEGRATION_VERSION
 from .metrics import ENERGY_SENSOR_TYPES, SIMPLE_METRICS
 
@@ -183,6 +183,11 @@ async def async_get_config_entry_diagnostics(
             [n for n in READ_METRIC_NAMES if not api.has_metric(n)]
             if api.model_metrics is not None else "catalogo non letto"
         ),
+        # Metriche del modello non lette a ogni ciclo perché servono solo a
+        # entità disattivate dalla configurazione (es. zona 1 senza zone).
+        "metrics_disabled_by_config": [
+            n for n in WIRED_METRIC_NAMES if api.has_metric(n) and not api.reads(n)
+        ],
         "current_values": {
             "simple_metrics": simple_values,
             "energy": energy_values,

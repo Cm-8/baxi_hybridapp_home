@@ -51,6 +51,11 @@ def _parse_float(raw: Any) -> float:
     return float(raw)
 
 
+def _parse_int(raw: Any) -> int:
+    """Parser per interi mandati come numero (1) o come codice ("0000")."""
+    return int(float(str(raw).strip()))
+
+
 def _parse_passthrough(raw: Any) -> Any:
     """Parser identità: memorizza il raw così com'è (interpretazione lato sensore)."""
     return raw
@@ -300,6 +305,10 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
     ),
     # Gradi di incremento legati al fotovoltaico (parametro 0-5 °C, passo 1).
     SimpleMetricSpec("pv_increment", "Incremento fotovoltaico", _parse_float, configuration=True),
+    # Configurazione dell'impianto: zone del riscaldamento gestite dall'app.
+    # Caldaie LUNA: 1 (numero). Ibridi CSI IN SPLIT E: "0000" anche con un
+    # modulo di espansione zone, perché le zone le gestisce il pannello.
+    SimpleMetricSpec("zone_count", "Numero zone", _parse_int, configuration=True),
     *(SimpleMetricSpec(attr, name, _parse_float, log_emoji="⏱️") for attr, name in DAILY_MODE_TIME_METRICS),
 
     # --- Passthrough: il sensore HA decide come interpretare il raw ---------
@@ -313,13 +322,20 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
 
 # Attributo → (attributo di configurazione, valore): le entità che leggono il
 # primo non vengono create se l'impianto ha quella parte disattivata nella
-# configurazione, anche se il modello ne ha la metrica (vedi api.provides).
+# configurazione, anche se il modello ne ha la metrica (vedi api.provides), e
+# le metriche del ciclo che servono solo a loro non vengono lette (api.reads).
 # Con la configurazione non ancora letta l'entità si crea come prima.
-DISABLED_BY_CONFIG: dict[str, tuple[str, str]] = {
+DISABLED_BY_CONFIG: dict[str, tuple[str, Any]] = {
     # Senza accumulo ausiliario la sonda manda solo "---".
     "dhw_aux_storage_temp": ("dhw_aux_storage_enabled", "Disabilitato"),
     # Senza fotovoltaico l'incremento non ha effetto.
     "pv_increment": ("pv_presence", "Non presente"),
+    # Zona 1 (#27): solo con zone gestite dall'app. Sugli ibridi la zona la
+    # gestisce il pannello e il programma di fabbrica non regola niente.
+    "zone1_mode": ("zone_count", 0),
+    "zone1_comfort_setpoint": ("zone_count", 0),
+    "zone1_comfort_end": ("zone_count", 0),
+    "zone1_schedule_temp": ("zone_count", 0),
 }
 
 

@@ -105,6 +105,7 @@ def test_configuration_retried_until_read(api, cloud):
     cloud["Incremento fotovoltaico"] = values_response("3.0")
     cloud["Sanitario - Abilitazione accumulo ausiliario"] = values_response("Abilitato")
     cloud["Sanitario - Tempo max boost"] = values_response("60.0")
+    cloud["Numero zone"] = values_response(1)
     api.fetch_all_metrics()
     assert api.pv_presence == "Non presente" and api.pv_increment == 3.0
     assert not api.config_due()
