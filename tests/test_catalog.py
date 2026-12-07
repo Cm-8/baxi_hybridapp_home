@@ -332,6 +332,57 @@ def test_pv_sensors_are_diagnostic(api, coordinator):
     assert presence.native_value == "Presente" and increment.native_value == 2.0
 
 
+LEGIONELLA_VALUES = {  # valori visti sugli impianti di #25 e #29
+    "Sanitario - Modo antilegionella": ("Funzione disattivata", "legionella_mode", "Funzione disattivata"),
+    "Sanitario - Setpoint antilegionella resistenza": ("60.0", "legionella_setpoint", 60.0),
+    "Sanitario - Durata antilegionella": ("30.0", "legionella_duration", 30.0),
+    "Sanitario - Tempo massimo antilegionella": ("72.0", "legionella_max_time", 72.0),
+    "Resistenze in sanitario - Tipo integrazione": ("Attiva con T Ext", "dhw_heater_integration", "Attiva con T Ext"),
+    "Resistenze in sanitario - Temperatura esterna": ("0.0", "dhw_heater_ext_temp", 0.0),
+    "Pompa di calore - Massima temperatura PDC": ("58.0", "pdc_max_temp", 58.0),
+}
+
+
+def test_legionella_values_read_with_the_configuration(api, cloud):
+    for name, (raw, _, _) in LEGIONELLA_VALUES.items():
+        cloud[name] = values_response(raw)
+    api.fetch_config_metrics()
+    for _, attr, expected in LEGIONELLA_VALUES.values():
+        assert getattr(api, attr) == expected
+
+
+def test_legionella_sensors(api, coordinator):
+    sensors = {
+        spec[0]: sensor.LegionellaConfigSensor(coordinator, api, *spec)
+        for spec in sensor.LEGIONELLA_SENSORS
+    }
+    assert {s.unique_id for s in sensors.values()} == {f"baxi_{k}" for k in sensors}
+    enabled = {k for k, s in sensors.items() if s.entity_registry_enabled_default}
+    assert enabled == {"legionella_mode"}
+    for s in sensors.values():
+        assert s.entity_category == EntityCategory.DIAGNOSTIC and s.state_class is None
+    units = {k: s.native_unit_of_measurement for k, s in sensors.items()}
+    assert units == {
+        "legionella_mode": None, "legionella_setpoint": "°C", "legionella_duration": "min",
+        "legionella_max_time": "h", "dhw_heater_integration": None,
+        "dhw_heater_ext_temp": "°C", "pdc_max_temp": "°C",
+    }
+    assert sensors["legionella_max_time"].device_class == SensorDeviceClass.DURATION
+    assert not sensors["legionella_mode"].available
+    api.legionella_mode = "Funzione disattivata"
+    assert sensors["legionella_mode"].native_value == "Funzione disattivata"
+
+
+def test_legionella_sensors_not_created_on_models_without_them(api, coordinator, monkeypatch):
+    # LUNA: l'antilegionella è un'altra metrica ("P21 - Antilegionella").
+    api.model_metrics = frozenset(NO_FLAME)
+    created, _ = setup_sensors(api, coordinator, monkeypatch)
+    assert not {f"baxi_{spec[0]}" for spec in sensor.LEGIONELLA_SENSORS} & created
+    api.model_metrics = None
+    created, _ = setup_sensors(api, coordinator, monkeypatch)
+    assert {f"baxi_{spec[0]}" for spec in sensor.LEGIONELLA_SENSORS} <= created
+
+
 def test_wifi_signal_is_a_diagnostic_signal_strength(api, coordinator):
     api.wifi_signal = -62.0
     s = WifiSignalSensor(coordinator, api)

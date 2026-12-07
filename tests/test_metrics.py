@@ -207,4 +207,8 @@ def test_pv_presence(raw, expected):
 def test_configuration_metrics():
     # Lette all'avvio e poi una volta l'ora, non a ogni ciclo.
     config = {spec.attr for spec in SIMPLE_METRICS if spec.configuration}
-    assert config == {"dhw_aux_storage_enabled", "pv_presence", "pv_increment", "boost_max_duration"}
+    assert config == {
+        "dhw_aux_storage_enabled", "pv_presence", "pv_increment", "boost_max_duration",
+        "legionella_mode", "legionella_setpoint", "legionella_duration", "legionella_max_time",
+        "dhw_heater_integration", "dhw_heater_ext_temp", "pdc_max_temp",
+    }

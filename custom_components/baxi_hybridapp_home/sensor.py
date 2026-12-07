@@ -794,6 +794,42 @@ class PVPresenceSensor(BaxiBaseSensor):
         self._attr_state_class = None
 
 
+# Ciclo antilegionella e limiti collegati (#29): parametri da installatore,
+# letti con la configurazione. (attributo = translation_key, unità,
+# device_class, abilitato di default).
+LEGIONELLA_SENSORS = (
+    ("legionella_mode", None, None, True),
+    ("legionella_setpoint", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, False),
+    ("legionella_duration", UnitOfTime.MINUTES, SensorDeviceClass.DURATION, False),
+    ("legionella_max_time", UnitOfTime.HOURS, SensorDeviceClass.DURATION, False),
+    ("dhw_heater_integration", None, None, False),
+    ("dhw_heater_ext_temp", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, False),
+    ("pdc_max_temp", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, False),
+)
+
+
+class LegionellaConfigSensor(BaxiBaseSensor):
+    """Valore di configurazione del ciclo antilegionella (diagnostico, sola lettura)."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator, api, key, unit, device_class, enabled):
+        super().__init__(
+            coordinator, api,
+            translation_key=key,
+            unique_id=f"baxi_{key}",
+            value_key=key,
+            unit=unit,
+            device_class=device_class,
+        )
+        # Valori impostati, non misure: niente statistiche.
+        self._attr_state_class = None
+        self._attr_entity_registry_enabled_default = enabled
+        if unit is None:
+            self._attr_suggested_display_precision = None
+
+
 class PVIncrementSensor(BaxiBaseSensor):
     """Incremento in gradi legato al fotovoltaico (parametro 0-5 °C).
 
@@ -983,6 +1019,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         DHWAuxStorageSensor(coordinator, api),
         PVPresenceSensor(coordinator, api),
         PVIncrementSensor(coordinator, api),
+        *(LegionellaConfigSensor(coordinator, api, *spec) for spec in LEGIONELLA_SENSORS),
         PDCExitTempSensor(coordinator, api),
         PDCReturnTempSensor(coordinator, api),
         SetpointInstantTempSensor(coordinator, api),

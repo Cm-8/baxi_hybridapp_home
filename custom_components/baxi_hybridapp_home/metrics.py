@@ -270,6 +270,38 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
     ),
     # Gradi di incremento legati al fotovoltaico (parametro 0-5 °C, passo 1).
     SimpleMetricSpec("pv_increment", "Incremento fotovoltaico", _parse_float, configuration=True),
+    # Ciclo antilegionella e limiti collegati (#29): parametri da installatore,
+    # solo lettura. Modo e tipo integrazione arrivano già tradotti dal cloud
+    # (visti solo "Funzione disattivata", "Attiva con T Ext", "Non abilitata"):
+    # passthrough, così un valore nuovo resta visibile com'è.
+    SimpleMetricSpec(
+        "legionella_mode", "Sanitario - Modo antilegionella", _parse_passthrough,
+        configuration=True,
+    ),
+    SimpleMetricSpec(
+        "legionella_setpoint", "Sanitario - Setpoint antilegionella resistenza", _parse_float,
+        configuration=True,
+    ),
+    SimpleMetricSpec(  # minuti
+        "legionella_duration", "Sanitario - Durata antilegionella", _parse_float,
+        configuration=True,
+    ),
+    SimpleMetricSpec(  # ore
+        "legionella_max_time", "Sanitario - Tempo massimo antilegionella", _parse_float,
+        configuration=True,
+    ),
+    SimpleMetricSpec(
+        "dhw_heater_integration", "Resistenze in sanitario - Tipo integrazione", _parse_passthrough,
+        configuration=True,
+    ),
+    SimpleMetricSpec(
+        "dhw_heater_ext_temp", "Resistenze in sanitario - Temperatura esterna", _parse_float,
+        configuration=True,
+    ),
+    SimpleMetricSpec(
+        "pdc_max_temp", "Pompa di calore - Massima temperatura PDC", _parse_float,
+        configuration=True,
+    ),
     *(SimpleMetricSpec(attr, name, _parse_float, log_emoji="⏱️") for attr, name in DAILY_MODE_TIME_METRICS),
 
     # --- Passthrough: il sensore HA decide come interpretare il raw ---------

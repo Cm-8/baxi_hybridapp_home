@@ -100,6 +100,13 @@ def test_configuration_retried_until_read(api, cloud):
     cloud["Incremento fotovoltaico"] = values_response("3.0")
     cloud["Sanitario - Abilitazione accumulo ausiliario"] = values_response("Abilitato")
     cloud["Sanitario - Tempo max boost"] = values_response("60.0")
+    cloud["Sanitario - Modo antilegionella"] = values_response("Funzione disattivata")
+    cloud["Sanitario - Setpoint antilegionella resistenza"] = values_response("60.0")
+    cloud["Sanitario - Durata antilegionella"] = values_response("30.0")
+    cloud["Sanitario - Tempo massimo antilegionella"] = values_response("72.0")
+    cloud["Resistenze in sanitario - Tipo integrazione"] = values_response("Attiva con T Ext")
+    cloud["Resistenze in sanitario - Temperatura esterna"] = values_response("0.0")
+    cloud["Pompa di calore - Massima temperatura PDC"] = values_response("58.0")
     api.fetch_all_metrics()
     assert api.pv_presence == "Non presente" and api.pv_increment == 3.0
     assert not api.config_due()

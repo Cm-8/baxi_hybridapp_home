@@ -35,6 +35,8 @@
       "dhw_aux_storage": { "default": "mdi:water-boiler" },
       "pv_presence": { "default": "mdi:solar-power-variant" },
       "pv_increment": { "default": "mdi:thermometer-plus" },
+      "legionella_mode": { "default": "mdi:bacteria-outline" },
+      "dhw_heater_integration": { "default": "mdi:heating-coil" },
       "pdc_exit_temperature": { "default": "mdi:thermometer" },
       "pdc_return_temperature": { "default": "mdi:thermometer" },
       "setpoint_instant": { "default": "mdi:target" },
