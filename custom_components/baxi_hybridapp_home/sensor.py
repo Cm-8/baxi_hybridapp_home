@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from datetime import datetime, timezone
 from .device import async_add_provided_entities, build_device_info
-from .metrics import DAILY_MODE_TIME_METRICS, ENERGY_SENSOR_TYPES
+from .metrics import DAILY_MODE_TIME_METRICS, ENERGY_SENSOR_TYPES, READ_WHEN_ENABLED
 
 # Sola lettura, aggiornata dal coordinator: nessun limite al parallelismo.
 PARALLEL_UPDATES = 0
@@ -753,6 +753,56 @@ class DhwActiveSensor(BaxiOnOffSensor):
         )
 
 
+# --- Solare termico ---------------------------------------------------------
+# Creati solo con il solare installato ("Solare - Tipo Impianto" diverso da 0,
+# DISABLED_BY_CONFIG), disabilitati di default e letti solo se abilitati
+# (READ_WHEN_ENABLED): senza di loro il ciclo resta sotto le 50 metriche.
+
+class SolarCollectorTempSensor(BaxiBaseSensor):
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator,
+            api,
+            translation_key="solar_collector_temperature",
+            unique_id=READ_WHEN_ENABLED["solar_collector_temp"],
+            value_key="solar_collector_temp",
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=SensorDeviceClass.TEMPERATURE,
+        )
+
+
+class SolarStorageTempSensor(BaxiBaseSensor):
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator,
+            api,
+            translation_key="solar_storage_temperature",
+            unique_id=READ_WHEN_ENABLED["solar_storage_temp"],
+            value_key="solar_storage_temp",
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=SensorDeviceClass.TEMPERATURE,
+        )
+
+
+class SolarPumpSensor(BaxiOnOffSensor):
+    """Circolatore del solare termico (metrica "Stato circolatore solare")."""
+
+    _icons = ("mdi:pump", "mdi:pump-off")
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator, api,
+            translation_key="solar_pump",
+            unique_id=READ_WHEN_ENABLED["solar_pump"],
+            value_key="solar_pump",
+        )
+
+
 class DHWAuxStorageSensor(BaxiBaseSensor):
     """Accumulo sanitario ausiliario abilitato nella configurazione (Abilitato / Disabilitato).
 
@@ -1048,6 +1098,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ResistancesOnSensor(coordinator, api),
         HeatingActiveSensor(coordinator, api),
         DhwActiveSensor(coordinator, api),
+        SolarCollectorTempSensor(coordinator, api),
+        SolarStorageTempSensor(coordinator, api),
+        SolarPumpSensor(coordinator, api),
         WifiSignalSensor(coordinator, api),
     ]
     # affianco i nuovi sensori energia

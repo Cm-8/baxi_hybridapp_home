@@ -18,7 +18,7 @@ from .const import (
     DEV_MODEL, DEV_ID, PLATFORM,
 )
 from .metrics import (
-    DISABLED_BY_CONFIG, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
+    DISABLED_BY_CONFIG, READ_WHEN_ENABLED, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,8 +26,10 @@ _LOGGER = logging.getLogger(__name__)
 # metricName dello scheduler sanitario (parsing proprio, fuori dalle tabelle di metrics.py).
 SANITARY_SCHEDULER_METRIC = "Schedulatore - Sanitario"
 # Tutte le metriche lette a ogni ciclo: semplici, scheduler sanitario, energia
-# (49 nomi; /data/lastValues ne accetta 50 per richiesta, oltre ne servono 2.
-# Si chiedono solo quelle del modello: 48 sul CSI IN SPLIT E, senza Flame status).
+# (52 nomi; /data/lastValues ne accetta 50 per richiesta, oltre ne servono 2.
+# Si chiedono solo quelle del modello, senza quelle che servono solo a entità
+# disattivate dalla configurazione o, per il solare, non abilitate (vedi
+# reads()): 48 sul CSI IN SPLIT E, senza Flame status né sensori solari).
 WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
     [spec.metric_name for spec in SIMPLE_METRICS if not spec.configuration]
     + [SANITARY_SCHEDULER_METRIC]
@@ -47,6 +49,10 @@ METRIC_OF_ATTR: dict[str, str] = {
     **{desc.key: desc.metric_name for desc in ENERGY_SENSOR_TYPES},
     "sanitary_mode_now": SANITARY_SCHEDULER_METRIC,
 }
+# Metrica → attributi che la usano (vedi reads()).
+_ATTRS_OF_METRIC: dict[str, list[str]] = {}
+for _attr, _metric in METRIC_OF_ATTR.items():
+    _ATTRS_OF_METRIC.setdefault(_metric, []).append(_attr)
 
 
 def _request_label(url: str) -> str:
@@ -154,6 +160,9 @@ class BaxiHybridAppAPI:
         # Catalogo completo, riusato da fetch_capabilities: è statico per
         # modello e scaricarlo di nuovo rallenta l'avvio con il debug attivo.
         self._metric_catalog: list | None = None
+        # Attributi di READ_WHEN_ENABLED con il sensore abilitato: aggiornati
+        # dal coordinator a ogni ciclo dal registro delle entità.
+        self.enabled_optional: frozenset[str] = frozenset()
 
         # Metriche "semplici": un attributo + timestamp per ciascuna voce della
         # tabella SIMPLE_METRICS (definita a livello modulo). Aggiungerne una
@@ -478,6 +487,22 @@ class BaxiHybridAppAPI:
         metric = METRIC_OF_ATTR.get(attr)
         return metric is None or self.has_metric(metric)
 
+    def reads(self, metric_name: str) -> bool:
+        """La metrica del ciclo va letta?
+
+        False se il modello non la ha, oppure se tutti gli attributi che la
+        usano sono disattivati dalla configurazione (provides) o, se letti solo
+        a sensore abilitato (READ_WHEN_ENABLED), hanno il sensore disabilitato.
+        """
+        if not self.has_metric(metric_name):
+            return False
+        attrs = _ATTRS_OF_METRIC.get(metric_name)
+        return not attrs or any(
+            self.provides(attr)
+            and (attr not in READ_WHEN_ENABLED or attr in self.enabled_optional)
+            for attr in attrs
+        )
+
     def _auth_headers(self) -> dict:
         """Header per le chiamate autenticate (gli altri stanno sulla session)."""
         return {'authorization': f'Bearer {self.token}'} if self.token else {}
@@ -730,16 +755,19 @@ class BaxiHybridAppAPI:
             return
         self._apply_simple_sample(spec, raw, timestamp, json.dumps(data))
 
-    def _apply_simple_specs(self, specs) -> None:
+    def _apply_simple_specs(self, specs, *, cycle: bool) -> None:
         """Applica le metriche semplici indicate.
 
         Usa i campioni della lettura multipla del ciclo (fetch_all_metrics); le
         metriche assenti, o tutte se la lettura multipla non c'è, sono lette
         singolarmente come prima. Le metriche che il modello non ha non vengono
-        lette (valore None).
+        lette (valore None); per quelle del ciclo (cycle=True) nemmeno quelle
+        che non servono (vedi reads). Quelle di configurazione si leggono
+        sempre: decidono proprio cosa è disattivato.
         """
         for spec in specs:
-            if not self.has_metric(spec.metric_name):
+            needed = self.reads(spec.metric_name) if cycle else self.has_metric(spec.metric_name)
+            if not needed:
                 setattr(self, spec.attr, None)
                 setattr(self, f"{spec.attr}_timestamp", None)
                 continue
@@ -753,7 +781,7 @@ class BaxiHybridAppAPI:
 
     def fetch_simple_metrics(self) -> None:
         """Applica le metriche di SIMPLE_METRICS lette a ogni ciclo (non quelle di configurazione)."""
-        self._apply_simple_specs(spec for spec in SIMPLE_METRICS if not spec.configuration)
+        self._apply_simple_specs((spec for spec in SIMPLE_METRICS if not spec.configuration), cycle=True)
         # "Data/Ora fine modo vacanza" è calcolata dal cloud: a vacanza spenta
         # non arriva vuota ma con l'ora del suo ultimo ricalcolo (circa ogni 2
         # ore). È una data di fine valida solo a vacanza attiva.
@@ -781,7 +809,7 @@ class BaxiHybridAppAPI:
         valori precedenti e si ritenta al ciclo successivo.
         """
         failed_before = len(self._requests_failed)
-        self._apply_simple_specs(spec for spec in SIMPLE_METRICS if spec.configuration)
+        self._apply_simple_specs((spec for spec in SIMPLE_METRICS if spec.configuration), cycle=False)
         if len(self._requests_failed) == failed_before:
             self._config_read_at = _monotonic()
 
@@ -903,11 +931,12 @@ class BaxiHybridAppAPI:
         stesso. Dopo LAST_VALUES_MAX_FAILURES fallimenti di fila mentre le
         letture singole riescono, la lettura multipla viene disattivata fino al
         riavvio. Le metriche che il modello non ha (catalogo, vedi
-        fetch_model_metrics) non vengono chieste affatto. Le metriche di
-        configurazione si aggiungono alla stessa lettura solo quando vanno
-        rilette (config_due): all'avvio e poi una volta l'ora.
+        fetch_model_metrics) non vengono chieste affatto, come quelle che non
+        servono (reads). Le metriche di configurazione si aggiungono alla stessa
+        lettura solo quando vanno rilette (config_due): all'avvio e poi una
+        volta l'ora.
         """
-        names = [n for n in WIRED_METRIC_NAMES if self.has_metric(n)]
+        names = [n for n in WIRED_METRIC_NAMES if self.reads(n)]
         config_due = self.config_due()
         if config_due:
             names += [n for n in CONFIG_METRIC_NAMES if self.has_metric(n)]

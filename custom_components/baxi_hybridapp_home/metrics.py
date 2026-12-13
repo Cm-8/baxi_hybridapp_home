@@ -32,6 +32,7 @@ __all__ = [
     "SIMPLE_METRICS",
     "DAILY_MODE_TIME_METRICS",
     "DISABLED_BY_CONFIG",
+    "READ_WHEN_ENABLED",
     "BaxiEnergySensorEntityDescription",
     "ENERGY_SENSOR_TYPES",
 ]
@@ -241,6 +242,15 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
         "dhw_active", "Sanitario per counter",
         _make_mapper(_STATUS_ON_OFF, normalize=True),
     ),
+    # Solare termico (#25): solo con il solare installato (DISABLED_BY_CONFIG)
+    # e solo se l'entità è abilitata (READ_WHEN_ENABLED), per non superare
+    # senza motivo le 50 metriche di una lettura multipla.
+    SimpleMetricSpec("solar_collector_temp", "Temperatura collettore solare", _parse_float, log_emoji="☀️"),
+    SimpleMetricSpec("solar_storage_temp", "Temperatura accumulo solare", _parse_float, log_emoji="☀️"),
+    SimpleMetricSpec(
+        "solar_pump", "Stato circolatore solare",
+        _make_mapper(_STATUS_ON_OFF, normalize=True),
+    ),
     # Collegamento del prodotto al cloud, calcolato dal cloud: 1 online,
     # 0 offline (-1 = irraggiungibile nella codifica Servitly). Cambia alla
     # disconnessione; l'alert "OFFLINE" arriva solo dopo un'ora.
@@ -302,6 +312,9 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
         "pdc_max_temp", "Pompa di calore - Massima temperatura PDC", _parse_float,
         configuration=True,
     ),
+    # Tipo di impianto solare (parametro 0-6): 0 = nessun solare termico. Il
+    # significato degli altri valori non è noto (visto 1 con il solare).
+    SimpleMetricSpec("solar_type", "Solare - Tipo Impianto", _parse_float, configuration=True),
     *(SimpleMetricSpec(attr, name, _parse_float, log_emoji="⏱️") for attr, name in DAILY_MODE_TIME_METRICS),
 
     # --- Passthrough: il sensore HA decide come interpretare il raw ---------
@@ -317,11 +330,25 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
 # primo non vengono create se l'impianto ha quella parte disattivata nella
 # configurazione, anche se il modello ne ha la metrica (vedi api.provides).
 # Con la configurazione non ancora letta l'entità si crea come prima.
-DISABLED_BY_CONFIG: dict[str, tuple[str, str]] = {
+DISABLED_BY_CONFIG: dict[str, tuple[str, Any]] = {
     # Senza accumulo ausiliario la sonda manda solo "---".
     "dhw_aux_storage_temp": ("dhw_aux_storage_enabled", "Disabilitato"),
     # Senza fotovoltaico l'incremento non ha effetto.
     "pv_increment": ("pv_presence", "Non presente"),
+    # Senza solare termico le sonde mandano "---" e il circolatore resta Off.
+    "solar_collector_temp": ("solar_type", 0),
+    "solar_storage_temp": ("solar_type", 0),
+    "solar_pump": ("solar_type", 0),
+}
+
+
+# Attributo → unique_id del sensore: metriche del ciclo lette solo se quel
+# sensore è abilitato nel registro delle entità (disabilitati di default).
+# Il coordinator controlla il registro a ogni ciclo (vedi api.enabled_optional).
+READ_WHEN_ENABLED: dict[str, str] = {
+    "solar_collector_temp": "baxi_solar_collector_temperature",
+    "solar_storage_temp": "baxi_solar_storage_temperature",
+    "solar_pump": "baxi_solar_pump",
 }
 
 

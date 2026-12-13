@@ -32,6 +32,8 @@
       "boiler_flow_temperature": { "default": "mdi:thermometer" },
       "dhw_storage_temperature": { "default": "mdi:thermometer" },
       "dhw_aux_storage_temperature": { "default": "mdi:thermometer" },
+      "solar_collector_temperature": { "default": "mdi:solar-panel" },
+      "solar_storage_temperature": { "default": "mdi:thermometer" },
       "dhw_aux_storage": { "default": "mdi:water-boiler" },
       "pv_presence": { "default": "mdi:solar-power-variant" },
       "pv_increment": { "default": "mdi:thermometer-plus" },

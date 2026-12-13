@@ -210,5 +210,5 @@ def test_configuration_metrics():
     assert config == {
         "dhw_aux_storage_enabled", "pv_presence", "pv_increment", "boost_max_duration",
         "legionella_mode", "legionella_setpoint", "legionella_duration", "legionella_max_time",
-        "dhw_heater_integration", "dhw_heater_ext_temp", "pdc_max_temp",
+        "dhw_heater_integration", "dhw_heater_ext_temp", "pdc_max_temp", "solar_type",
     }

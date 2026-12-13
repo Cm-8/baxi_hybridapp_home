@@ -51,6 +51,9 @@ def test_rejected_password_during_cycle_starts_reauth_at_once(api, monkeypatch):
 
     monkeypatch.setattr(api, "fetch_all_metrics", fetch_all_metrics)
     monkeypatch.setattr(api, "fetch_alerts", lambda: None)
+    monkeypatch.setattr(er, "async_get", lambda hass: SimpleNamespace(
+        async_get_entity_id=lambda platform, domain, uid: None,
+    ))
     with pytest.raises(ConfigEntryAuthFailed):
         asyncio.run(bare_coordinator(api, FakeHass())._async_update_data())
 

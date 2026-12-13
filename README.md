@@ -87,7 +87,15 @@ Readings may partly work; the controls use model-specific commands and may not. 
 - **Antilegionella** — anti-legionella cycle mode as set by the installer (for example *Funzione disattivata*, diagnostic). The cycle is disabled from the factory on the systems seen so far
 - Anti-legionella cycle and related limits (diagnostic, disabled by default): **Setpoint Antilegionella** (°C), **Durata Antilegionella** (min), **Tempo Massimo Antilegionella** (hours allowed to bring the storage to the setpoint and hold it for the set duration; past it the boiler reports error E127), **Integrazione Resistenze** (when the electric heaters help with domestic hot water, for example *Attiva con T Ext*), **Temp. Esterna Resistenze** (outdoor temperature threshold for the heaters with *Attiva con T Ext*, °C), **Temp. Massima PDC** (maximum water temperature of the heat pump, °C). Useful to check whether the cycle can reach its setpoint. Read-only: these are installer parameters
 
-The configuration values (**Accumulo Ausiliario**, **Fotovoltaico**, **Incremento Fotovoltaico**, the anti-legionella values and **Durata Boost Sanitario**) change rarely: they are read at startup and then once an hour, not at every update. After a change of **Durata Boost Sanitario** from Home Assistant the value is read again with the next update.
+The configuration values (**Accumulo Ausiliario**, **Fotovoltaico**, **Incremento Fotovoltaico**, the anti-legionella values, the solar thermal system type and **Durata Boost Sanitario**) change rarely: they are read at startup and then once an hour, not at every update. After a change of **Durata Boost Sanitario** from Home Assistant the value is read again with the next update.
+
+### ☀️ Solar Thermal
+Created only on systems with a solar thermal circuit (solar system type other than 0 in the system configuration) and **disabled by default**:
+- **Temp. Collettore Solare** — solar collector temperature (°C)
+- **Temp. Accumulo Solare** — solar storage tank temperature (°C)
+- **Circolatore Solare** — solar circuit pump (On / Off)
+
+Their values are read only while the sensors are enabled, so the regular update keeps to a single request to the Baxi cloud when you do not use them. Enabling or disabling one takes effect from the next update.
 
 ### ⏱️ Daily Time per Mode
 Time spent today in each mode: heat pump, boiler, heating, cooling, DHW, solar thermal and standby. The value grows during the day and restarts from zero at midnight; it is shown in minutes and recorded in long-term statistics. All are **disabled by default**.
