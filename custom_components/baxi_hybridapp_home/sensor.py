@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from datetime import datetime, timezone
 from .device import async_add_provided_entities, build_device_info
-from .metrics import DAILY_MODE_TIME_METRICS, ENERGY_SENSOR_TYPES
+from .metrics import DAILY_MODE_TIME_METRICS, ENERGY_SENSOR_TYPES, READ_WHEN_ENABLED
 
 # Sola lettura, aggiornata dal coordinator: nessun limite al parallelismo.
 PARALLEL_UPDATES = 0
@@ -810,6 +810,56 @@ class DhwActiveSensor(BaxiOnOffSensor):
         )
 
 
+# --- Solare termico ---------------------------------------------------------
+# Creati solo con il solare installato ("Solare - Tipo Impianto" diverso da 0,
+# DISABLED_BY_CONFIG), disabilitati di default e letti solo se abilitati
+# (READ_WHEN_ENABLED): senza di loro il ciclo resta sotto le 50 metriche.
+
+class SolarCollectorTempSensor(BaxiBaseSensor):
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator,
+            api,
+            translation_key="solar_collector_temperature",
+            unique_id=READ_WHEN_ENABLED["solar_collector_temp"],
+            value_key="solar_collector_temp",
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=SensorDeviceClass.TEMPERATURE,
+        )
+
+
+class SolarStorageTempSensor(BaxiBaseSensor):
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator,
+            api,
+            translation_key="solar_storage_temperature",
+            unique_id=READ_WHEN_ENABLED["solar_storage_temp"],
+            value_key="solar_storage_temp",
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=SensorDeviceClass.TEMPERATURE,
+        )
+
+
+class SolarPumpSensor(BaxiOnOffSensor):
+    """Circolatore del solare termico (metrica "Stato circolatore solare")."""
+
+    _icons = ("mdi:pump", "mdi:pump-off")
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api):
+        super().__init__(
+            coordinator, api,
+            translation_key="solar_pump",
+            unique_id=READ_WHEN_ENABLED["solar_pump"],
+            value_key="solar_pump",
+        )
+
+
 class DHWAuxStorageSensor(BaxiBaseSensor):
     """Accumulo sanitario ausiliario abilitato nella configurazione (Abilitato / Disabilitato).
 
@@ -849,6 +899,42 @@ class PVPresenceSensor(BaxiBaseSensor):
             device_class=None,
         )
         self._attr_state_class = None
+
+
+# Ciclo antilegionella e limiti collegati (#29): parametri da installatore,
+# letti con la configurazione. (attributo = translation_key, unità,
+# device_class, abilitato di default).
+LEGIONELLA_SENSORS = (
+    ("legionella_mode", None, None, True),
+    ("legionella_setpoint", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, False),
+    ("legionella_duration", UnitOfTime.MINUTES, SensorDeviceClass.DURATION, False),
+    ("legionella_max_time", UnitOfTime.HOURS, SensorDeviceClass.DURATION, False),
+    ("dhw_heater_integration", None, None, False),
+    ("dhw_heater_ext_temp", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, False),
+    ("pdc_max_temp", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, False),
+)
+
+
+class LegionellaConfigSensor(BaxiBaseSensor):
+    """Valore di configurazione del ciclo antilegionella (diagnostico, sola lettura)."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator, api, key, unit, device_class, enabled):
+        super().__init__(
+            coordinator, api,
+            translation_key=key,
+            unique_id=f"baxi_{key}",
+            value_key=key,
+            unit=unit,
+            device_class=device_class,
+        )
+        # Valori impostati, non misure: niente statistiche.
+        self._attr_state_class = None
+        self._attr_entity_registry_enabled_default = enabled
+        if unit is None:
+            self._attr_suggested_display_precision = None
 
 
 class PVIncrementSensor(BaxiBaseSensor):
@@ -1040,6 +1126,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         DHWAuxStorageSensor(coordinator, api),
         PVPresenceSensor(coordinator, api),
         PVIncrementSensor(coordinator, api),
+        *(LegionellaConfigSensor(coordinator, api, *spec) for spec in LEGIONELLA_SENSORS),
         PDCExitTempSensor(coordinator, api),
         PDCReturnTempSensor(coordinator, api),
         SetpointInstantTempSensor(coordinator, api),
@@ -1070,6 +1157,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ResistancesOnSensor(coordinator, api),
         HeatingActiveSensor(coordinator, api),
         DhwActiveSensor(coordinator, api),
+        SolarCollectorTempSensor(coordinator, api),
+        SolarStorageTempSensor(coordinator, api),
+        SolarPumpSensor(coordinator, api),
         WifiSignalSensor(coordinator, api),
     ]
     # affianco i nuovi sensori energia

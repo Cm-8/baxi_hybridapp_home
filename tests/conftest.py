@@ -4,7 +4,11 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from custom_components.baxi_hybridapp_home.api import BaxiHybridAppAPI
+from custom_components.baxi_hybridapp_home.api import METRIC_OF_ATTR, BaxiHybridAppAPI
+from custom_components.baxi_hybridapp_home.metrics import READ_WHEN_ENABLED
+
+# Metriche del solare: lette solo con il sensore abilitato (di default no).
+SOLAR_METRICS = tuple(METRIC_OF_ATTR[attr] for attr in READ_WHEN_ENABLED)
 
 
 def values_response(value, timestamp=1_700_000_000_000):

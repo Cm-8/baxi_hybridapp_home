@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import BaxiAuthError, BaxiConnectionError, BaxiHybridAppAPI
 from .const import CONF_POLLING_INTERVAL, DEFAULT_POLLING_INTERVAL, DOMAIN, INTEGRATION_VERSION
-from .metrics import ENERGY_SENSOR_TYPES, SIMPLE_METRICS
+from .metrics import ENERGY_SENSOR_TYPES, READ_WHEN_ENABLED, SIMPLE_METRICS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,6 +27,21 @@ _LOGGER = logging.getLogger(__name__)
 def polling_interval(entry: ConfigEntry) -> timedelta:
     """Intervallo scelto con il pulsante Configura, altrimenti quello predefinito."""
     return timedelta(minutes=int(entry.options.get(CONF_POLLING_INTERVAL, DEFAULT_POLLING_INTERVAL)))
+
+
+def enabled_optional_attrs(registry) -> frozenset[str]:
+    """Attributi di READ_WHEN_ENABLED con il sensore nel registro e abilitato.
+
+    Un sensore non ancora registrato (prima installazione) conta come
+    disabilitato: questi sensori sono disabilitati di default.
+    """
+    enabled = set()
+    for attr, unique_id in READ_WHEN_ENABLED.items():
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        entry = registry.async_get(entity_id) if entity_id else None
+        if entry is not None and not entry.disabled:
+            enabled.add(attr)
+    return frozenset(enabled)
 
 
 class BaxiDataUpdateCoordinator(DataUpdateCoordinator):
@@ -106,6 +121,9 @@ class BaxiDataUpdateCoordinator(DataUpdateCoordinator):
         # Log DOPO auth+thingId: thingModel e thingDefinitionName sono garantiti
         self._log_fetch_info()
         await self._async_log_capabilities_once()
+        # Sensori letti solo se abilitati (solare): si guarda il registro a
+        # ogni ciclo, così abilitarli o disabilitarli vale dal ciclo dopo.
+        self.api.enabled_optional = enabled_optional_attrs(er.async_get(self.hass))
         # Conteggio esiti delle richieste di lettura di questo ciclo.
         self.api.reset_request_stats()
         # Tutte le metriche (semplici di SIMPLE_METRICS, scheduler sanitario,

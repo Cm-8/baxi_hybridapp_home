@@ -18,7 +18,7 @@ from .const import (
     DEV_MODEL, DEV_ID, PLATFORM,
 )
 from .metrics import (
-    DISABLED_BY_CONFIG, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
+    DISABLED_BY_CONFIG, READ_WHEN_ENABLED, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
 )
 from .schedule import heating_schedule_state
 
@@ -40,10 +40,11 @@ ZONE1_COMMAND_NAMES = {
 ZONE1_SETPOINT_PARAMS = ("setPointComfortZona1", "Set-point comfort zona 1")
 ZONE1_COMFORT_END_PARAMS = ("durataComfortZona1", "Durata comfort zona 1")
 # Tutte le metriche lette a ogni ciclo: semplici, scheduler sanitario e del
-# riscaldamento, energia (53 nomi; /data/lastValues ne accetta 50 per
-# richiesta, oltre ne servono 2. Si chiedono solo quelle del modello e non
-# disattivate dalla configurazione, vedi reads(): sul CSI IN SPLIT E, senza
-# Flame status né zone gestite dall'app, 48, quindi una richiesta).
+# riscaldamento, energia (56 nomi; /data/lastValues ne accetta 50 per
+# richiesta, oltre ne servono 2. Si chiedono solo quelle del modello, senza
+# quelle che servono solo a entità disattivate dalla configurazione o, per il
+# solare, non abilitate (vedi reads()): sul CSI IN SPLIT E, senza Flame
+# status, zone gestite dall'app né sensori solari, 48, quindi una richiesta).
 WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
     [spec.metric_name for spec in SIMPLE_METRICS if not spec.configuration]
     + [SANITARY_SCHEDULER_METRIC, HEATING_SCHEDULE_METRIC]
@@ -178,6 +179,9 @@ class BaxiHybridAppAPI:
         # ID dei comandi e dei parametri della zona 1, cercati per nome nei
         # cataloghi del modello alla prima scrittura (vedi _zone1_ids).
         self._zone1_id_cache: dict | None = None
+        # Attributi di READ_WHEN_ENABLED con il sensore abilitato: aggiornati
+        # dal coordinator a ogni ciclo dal registro delle entità.
+        self.enabled_optional: frozenset[str] = frozenset()
 
         # Metriche "semplici": un attributo + timestamp per ciascuna voce della
         # tabella SIMPLE_METRICS (definita a livello modulo). Aggiungerne una
@@ -514,15 +518,21 @@ class BaxiHybridAppAPI:
     def reads(self, metric_name: str) -> bool:
         """La metrica del ciclo va letta?
 
-        False se il modello non la ha, oppure se tutte le entità che la usano
-        sono disattivate dalla configurazione (DISABLED_BY_CONFIG: es. la zona
-        1 sugli ibridi, senza zone gestite dall'app). Con la configurazione non
-        ancora letta si legge tutto.
+        False se il modello non la ha, oppure se tutti gli attributi che la
+        usano sono disattivati dalla configurazione (provides, DISABLED_BY_CONFIG:
+        es. la zona 1 sugli ibridi, senza zone gestite dall'app) o, se letti
+        solo a sensore abilitato (READ_WHEN_ENABLED), hanno il sensore
+        disabilitato. Con la configurazione non ancora letta si legge tutto,
+        salvo i sensori da abilitare.
         """
         if not self.has_metric(metric_name):
             return False
         attrs = _ATTRS_OF_METRIC.get(metric_name)
-        return not attrs or any(self.provides(attr) for attr in attrs)
+        return not attrs or any(
+            self.provides(attr)
+            and (attr not in READ_WHEN_ENABLED or attr in self.enabled_optional)
+            for attr in attrs
+        )
 
     def _auth_headers(self) -> dict:
         """Header per le chiamate autenticate (gli altri stanno sulla session)."""
@@ -783,8 +793,8 @@ class BaxiHybridAppAPI:
         metriche assenti, o tutte se la lettura multipla non c'è, sono lette
         singolarmente come prima. Le metriche che il modello non ha non vengono
         lette (valore None); per quelle del ciclo (cycle=True) nemmeno quelle
-        disattivate dalla configurazione (vedi reads). Quelle di configurazione
-        si leggono sempre: decidono proprio cosa è disattivato.
+        che non servono (vedi reads). Quelle di configurazione si leggono
+        sempre: decidono proprio cosa è disattivato.
         """
         for spec in specs:
             needed = self.reads(spec.metric_name) if cycle else self.has_metric(spec.metric_name)
@@ -957,10 +967,10 @@ class BaxiHybridAppAPI:
         stesso. Dopo LAST_VALUES_MAX_FAILURES fallimenti di fila mentre le
         letture singole riescono, la lettura multipla viene disattivata fino al
         riavvio. Le metriche che il modello non ha (catalogo, vedi
-        fetch_model_metrics) non vengono chieste affatto, come quelle che
-        servono solo a entità disattivate dalla configurazione (reads). Le
-        metriche di configurazione si aggiungono alla stessa lettura solo
-        quando vanno rilette (config_due): all'avvio e poi una volta l'ora.
+        fetch_model_metrics) non vengono chieste affatto, come quelle che non
+        servono (reads). Le metriche di configurazione si aggiungono alla stessa
+        lettura solo quando vanno rilette (config_due): all'avvio e poi una
+        volta l'ora.
         """
         names = [n for n in WIRED_METRIC_NAMES if self.reads(n)]
         config_due = self.config_due()

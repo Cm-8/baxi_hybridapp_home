@@ -84,8 +84,18 @@ Readings may partly work; the controls use model-specific commands and may not. 
 - **Accumulo Ausiliario** — whether the auxiliary DHW storage is enabled in the system configuration (Abilitato / Disabilitato, diagnostic). When it is Disabilitato the auxiliary storage temperature is not created, and it is removed if an earlier version created it; after a configuration change, reload the integration
 - **Fotovoltaico** — whether a photovoltaic system is connected in the system configuration (Presente / Non presente, diagnostic). The cloud publishes only the configuration, not when the photovoltaic contact is active
 - **Incremento Fotovoltaico** — degrees of increment linked to the photovoltaic input (°C, diagnostic). Created only when **Fotovoltaico** is Presente; after a configuration change, reload the integration
+- **Antilegionella** — anti-legionella cycle mode as set by the installer (for example *Funzione disattivata*, diagnostic). The cycle is disabled from the factory on the systems seen so far
+- Anti-legionella cycle and related limits (diagnostic, disabled by default): **Setpoint Antilegionella** (°C), **Durata Antilegionella** (min), **Tempo Massimo Antilegionella** (hours allowed to bring the storage to the setpoint and hold it for the set duration; past it the boiler reports error E127), **Integrazione Resistenze** (when the electric heaters help with domestic hot water, for example *Attiva con T Ext*), **Temp. Esterna Resistenze** (outdoor temperature threshold for the heaters with *Attiva con T Ext*, °C), **Temp. Massima PDC** (maximum water temperature of the heat pump, °C). Useful to check whether the cycle can reach its setpoint. Read-only: these are installer parameters
 
-The configuration values (**Accumulo Ausiliario**, **Fotovoltaico**, **Incremento Fotovoltaico** and **Durata Boost Sanitario**) change rarely: they are read at startup and then once an hour, not at every update. After a change of **Durata Boost Sanitario** from Home Assistant the value is read again with the next update.
+The configuration values (**Accumulo Ausiliario**, **Fotovoltaico**, **Incremento Fotovoltaico**, the anti-legionella values, the solar thermal system type and **Durata Boost Sanitario**) change rarely: they are read at startup and then once an hour, not at every update. After a change of **Durata Boost Sanitario** from Home Assistant the value is read again with the next update.
+
+### ☀️ Solar Thermal
+Created only on systems with a solar thermal circuit (solar system type other than 0 in the system configuration) and **disabled by default**:
+- **Temp. Collettore Solare** — solar collector temperature (°C)
+- **Temp. Accumulo Solare** — solar storage tank temperature (°C)
+- **Circolatore Solare** — solar circuit pump (On / Off)
+
+Their values are read only while the sensors are enabled, so the regular update keeps to a single request to the Baxi cloud when you do not use them. Enabling or disabling one takes effect from the next update.
 
 ### 🌡️ Zone 1 Thermostat (pre-release)
 For systems where the zone 1 weekly schedule drives the heating, such as the LUNA IN PLUS boilers ([#27](https://github.com/Cm-8/baxi_hybridapp_home/issues/27)). These entities are created only when the system reports at least one zone managed by the app (configuration value "Numero zone"): on the hybrid systems seen so far it is 0, the schedule keeps its factory values and the heating follows the Wi-Fi control panel, so the zone entities are not created and their values are not read. Only zone 1 is handled.
@@ -135,6 +145,8 @@ A ready-made **blueprint** for push notifications is included — see [blueprint
 - **Sanitario Comfort** — adjustable DHW comfort temperature setpoint (30–52 °C)
 - **Sanitario Eco** — adjustable DHW eco temperature setpoint (30–52 °C)
 
+The current temperature is the DHW storage temperature. Instantaneous boilers without a storage tank (for example the LUNA models) do not report it: the setpoints work the same, only the current temperature is missing.
+
 ### 🚀 DHW Boost
 - **Boost Sanitario** — button that starts the DHW boost
 - **Stato Boost Sanitario** — boost state (On / Off)
@@ -174,7 +186,17 @@ From the integration page (**⋮** > **Download diagnostics**) you can download 
 1. Copy the `baxi_hybridapp_home` folder into your `custom_components` directory.
 2. Restart Home Assistant.
 
-### Via HACS (Custom Repository)
+### Via Marketplace (Home Assistant 2026.11 or later)
+
+From Home Assistant 2026.11 HACS is built in as the **Marketplace**; an integration installed with HACS moves there by itself.
+
+1. Go to **Settings** > **Marketplace** and select **Add from link**.
+2. Enter `Cm-8/baxi_hybridapp_home` and select **Add** (the Marketplace asks to connect GitHub the first time you add a repository this way).
+3. Open **Baxi HybridApp Home**, select **Install** and restart Home Assistant.
+
+To try a pre-release: in **Settings** > **Devices & Services** > **Marketplace** open the **Baxi HybridApp Home** device, enable the **Pre-release** entity and turn it on; then on the repository page in the Marketplace select **⋮** > **Install another version**, choose the pre-release and restart Home Assistant.
+
+### Via HACS (Home Assistant before 2026.11)
 
 1. In HACS, go to **Integrations** > **Custom Repositories**.
 2. Add `https://github.com/Cm-8/baxi_hybridapp_home` as a new repository.
@@ -239,7 +261,7 @@ The same actions are available as device actions in the automation editor. Like 
 ## Removal
 
 1. Go to **Settings** > **Devices & Services**, open **Baxi HybridApp Home** and select **⋮** > **Delete**.
-2. If you installed it via HACS, remove it from HACS; if you installed it manually, delete the `custom_components/baxi_hybridapp_home` folder.
+2. If you installed it from the Marketplace, open it there and select **⋮** > **Uninstall** (with HACS, before Home Assistant 2026.11, remove it from HACS); if you installed it manually, delete the `custom_components/baxi_hybridapp_home` folder.
 3. Restart Home Assistant.
 
 Removing the integration changes nothing on your Baxi system or in the Baxi app.

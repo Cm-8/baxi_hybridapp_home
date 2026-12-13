@@ -10,7 +10,7 @@ from custom_components.baxi_hybridapp_home.api import (
 )
 from custom_components.baxi_hybridapp_home.metrics import ENERGY_SENSOR_TYPES
 
-from .conftest import values_response
+from .conftest import SOLAR_METRICS, values_response
 
 DAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
 SCHEDULE = json.dumps({
@@ -19,7 +19,8 @@ SCHEDULE = json.dumps({
     for d in DAYS
 })
 DAY = next(d for d in ENERGY_SENSOR_TYPES if d.key == "energia_totale_globale_day")
-HYBRID_METRICS = [n for n in WIRED_METRIC_NAMES if n != "Flame status"]
+# Ciclo del CSI IN SPLIT E: senza Flame status e senza i sensori solari (disabilitati).
+HYBRID_METRICS = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in SOLAR_METRICS]
 
 
 def now_ms(days_ago=0):
@@ -106,6 +107,14 @@ def test_configuration_retried_until_read(api, cloud):
     cloud["Sanitario - Abilitazione accumulo ausiliario"] = values_response("Abilitato")
     cloud["Sanitario - Tempo max boost"] = values_response("60.0")
     cloud["Numero zone"] = values_response(1)
+    cloud["Solare - Tipo Impianto"] = values_response("0.0")
+    cloud["Sanitario - Modo antilegionella"] = values_response("Funzione disattivata")
+    cloud["Sanitario - Setpoint antilegionella resistenza"] = values_response("60.0")
+    cloud["Sanitario - Durata antilegionella"] = values_response("30.0")
+    cloud["Sanitario - Tempo massimo antilegionella"] = values_response("72.0")
+    cloud["Resistenze in sanitario - Tipo integrazione"] = values_response("Attiva con T Ext")
+    cloud["Resistenze in sanitario - Temperatura esterna"] = values_response("0.0")
+    cloud["Pompa di calore - Massima temperatura PDC"] = values_response("58.0")
     api.fetch_all_metrics()
     assert api.pv_presence == "Non presente" and api.pv_increment == 3.0
     assert not api.config_due()
@@ -182,7 +191,7 @@ def test_bulk_failure_falls_back_to_single_reads(api, cloud):
     # cloud.last_values = None: la lettura multipla fallisce, tutto come prima.
     cloud["Temperatura esterna"] = values_response("21.5")
     api.fetch_all_metrics()
-    assert set(single_calls(cloud)) == set(READ_METRIC_NAMES)
+    assert set(single_calls(cloud)) == set(READ_METRIC_NAMES) - set(SOLAR_METRICS)
     assert api.temp_ext == 21.5
 
 

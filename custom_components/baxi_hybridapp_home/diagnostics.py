@@ -184,7 +184,8 @@ async def async_get_config_entry_diagnostics(
             if api.model_metrics is not None else "catalogo non letto"
         ),
         # Metriche del modello non lette a ogni ciclo perché servono solo a
-        # entità disattivate dalla configurazione (es. zona 1 senza zone).
+        # entità disattivate dalla configurazione (es. zona 1 senza zone) o,
+        # per il solare, a sensori non abilitati (vedi api.reads).
         "metrics_disabled_by_config": [
             n for n in WIRED_METRIC_NAMES if api.has_metric(n) and not api.reads(n)
         ],

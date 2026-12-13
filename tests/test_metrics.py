@@ -209,4 +209,6 @@ def test_configuration_metrics():
     config = {spec.attr for spec in SIMPLE_METRICS if spec.configuration}
     assert config == {
         "dhw_aux_storage_enabled", "pv_presence", "pv_increment", "boost_max_duration", "zone_count",
+        "legionella_mode", "legionella_setpoint", "legionella_duration", "legionella_max_time",
+        "dhw_heater_integration", "dhw_heater_ext_temp", "pdc_max_temp", "solar_type",
     }
