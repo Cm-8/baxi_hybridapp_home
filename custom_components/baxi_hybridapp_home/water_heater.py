@@ -35,7 +35,9 @@ class BaxiSanitaryBase:
     def available(self) -> bool:
         # Non è una CoordinatorEntity: controlla l'esito dell'ultimo
         # aggiornamento (False se il cloud è irraggiungibile).
-        return self._coordinator.last_update_success and self._api.dhw_storage_temp is not None
+        # Disponibile se c'è il setpoint: le caldaie istantanee (LUNA) non
+        # hanno la temperatura dell'accumulo, che resta solo assente.
+        return self._coordinator.last_update_success and self.native_target_temperature is not None
 
     def _raise_write_failed(self, translation_key: str, value: float):
         raise HomeAssistantError(

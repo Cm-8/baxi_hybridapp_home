@@ -53,6 +53,25 @@ def test_native_names_are_the_source(temperatures, cls):
 
 
 @pytest.mark.parametrize("cls", [BaxiSanitaryComfort, BaxiSanitaryEco])
+def test_available_without_storage_temperature(temperatures, cls):
+    # Caldaie istantanee (LUNA): nessuna temperatura di accumulo, setpoint letti.
+    temperatures.dhw_storage_temp = None
+    entity = cls(SimpleNamespace(last_update_success=True), temperatures)
+    assert entity.available
+    assert attributes(cls, temperatures)["current_temperature"] is None
+
+
+@pytest.mark.parametrize(
+    ("cls", "setpoint"),
+    [(BaxiSanitaryComfort, "setpoint_comfort_temp"), (BaxiSanitaryEco, "setpoint_eco_temp")],
+)
+def test_unavailable_without_setpoint_or_cloud(temperatures, cls, setpoint):
+    assert not cls(SimpleNamespace(last_update_success=False), temperatures).available
+    setattr(temperatures, setpoint, None)
+    assert not cls(SimpleNamespace(last_update_success=True), temperatures).available
+
+
+@pytest.mark.parametrize("cls", [BaxiSanitaryComfort, BaxiSanitaryEco])
 @pytest.mark.parametrize(
     "old_name", ["current_temperature", "target_temperature", "_attr_temperature_unit"],
 )

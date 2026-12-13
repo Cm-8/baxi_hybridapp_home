@@ -127,6 +127,8 @@ A ready-made **blueprint** for push notifications is included — see [blueprint
 - **Sanitario Comfort** — adjustable DHW comfort temperature setpoint (30–52 °C)
 - **Sanitario Eco** — adjustable DHW eco temperature setpoint (30–52 °C)
 
+The current temperature is the DHW storage temperature. Instantaneous boilers without a storage tank (for example the LUNA models) do not report it: the setpoints work the same, only the current temperature is missing.
+
 ### 🚀 DHW Boost
 - **Boost Sanitario** — button that starts the DHW boost
 - **Stato Boost Sanitario** — boost state (On / Off)
