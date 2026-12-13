@@ -176,7 +176,17 @@ From the integration page (**⋮** > **Download diagnostics**) you can download 
 1. Copy the `baxi_hybridapp_home` folder into your `custom_components` directory.
 2. Restart Home Assistant.
 
-### Via HACS (Custom Repository)
+### Via Marketplace (Home Assistant 2026.11 or later)
+
+From Home Assistant 2026.11 HACS is built in as the **Marketplace**; an integration installed with HACS moves there by itself.
+
+1. Go to **Settings** > **Marketplace** and select **Add from link**.
+2. Enter `Cm-8/baxi_hybridapp_home` and select **Add** (the Marketplace asks to connect GitHub the first time you add a repository this way).
+3. Open **Baxi HybridApp Home**, select **Install** and restart Home Assistant.
+
+To try a pre-release: in **Settings** > **Devices & Services** > **Marketplace** open the **Baxi HybridApp Home** device, enable the **Pre-release** entity and turn it on; then on the repository page in the Marketplace select **⋮** > **Install another version**, choose the pre-release and restart Home Assistant.
+
+### Via HACS (Home Assistant before 2026.11)
 
 1. In HACS, go to **Integrations** > **Custom Repositories**.
 2. Add `https://github.com/Cm-8/baxi_hybridapp_home` as a new repository.
@@ -241,7 +251,7 @@ The same actions are available as device actions in the automation editor. Like 
 ## Removal
 
 1. Go to **Settings** > **Devices & Services**, open **Baxi HybridApp Home** and select **⋮** > **Delete**.
-2. If you installed it via HACS, remove it from HACS; if you installed it manually, delete the `custom_components/baxi_hybridapp_home` folder.
+2. If you installed it from the Marketplace, open it there and select **⋮** > **Uninstall** (with HACS, before Home Assistant 2026.11, remove it from HACS); if you installed it manually, delete the `custom_components/baxi_hybridapp_home` folder.
 3. Restart Home Assistant.
 
 Removing the integration changes nothing on your Baxi system or in the Baxi app.
