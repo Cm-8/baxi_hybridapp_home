@@ -10,7 +10,7 @@ from custom_components.baxi_hybridapp_home.api import (
 )
 from custom_components.baxi_hybridapp_home.metrics import ENERGY_SENSOR_TYPES
 
-from .conftest import SOLAR_METRICS, values_response
+from .conftest import OPTIONAL_METRICS, values_response
 
 DAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
 SCHEDULE = json.dumps({
@@ -19,8 +19,8 @@ SCHEDULE = json.dumps({
     for d in DAYS
 })
 DAY = next(d for d in ENERGY_SENSOR_TYPES if d.key == "energia_totale_globale_day")
-# Ciclo del CSI IN SPLIT E: senza Flame status e senza i sensori solari (disabilitati).
-HYBRID_METRICS = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in SOLAR_METRICS]
+# Ciclo del CSI IN SPLIT E: senza Flame status e senza i sensori da abilitare (disabilitati).
+HYBRID_METRICS = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in OPTIONAL_METRICS]
 
 
 def now_ms(days_ago=0):
@@ -185,7 +185,7 @@ def test_bulk_failure_falls_back_to_single_reads(api, cloud):
     # cloud.last_values = None: la lettura multipla fallisce, tutto come prima.
     cloud["Temperatura esterna"] = values_response("21.5")
     api.fetch_all_metrics()
-    assert set(single_calls(cloud)) == set(READ_METRIC_NAMES) - set(SOLAR_METRICS)
+    assert set(single_calls(cloud)) == set(READ_METRIC_NAMES) - set(OPTIONAL_METRICS)
     assert api.temp_ext == 21.5
 
 

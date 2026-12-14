@@ -97,6 +97,12 @@ Created only on systems with a solar thermal circuit (solar system type other th
 
 Their values are read only while the sensors are enabled, so the regular update keeps to a single request to the Baxi cloud when you do not use them. Enabling or disabling one takes effect from the next update.
 
+### 📈 Calculated Values
+Values computed by the system control, diagnostic and **disabled by default** (read only while enabled, like the solar thermal sensors):
+- **Temp. Media Climatica** — average temperature used by the climate curve (°C)
+- **Setpoint Mandata PDC (calcolato)** — heat pump flow temperature requested for heating (°C)
+- **Setpoint Riscaldamento (calcolato)** — heating flow temperature requested by the climate curve (°C). When it equals the maximum heating temperature set by the installer, the curve is at its limit
+
 ### ⏱️ Daily Time per Mode
 Time spent today in each mode: heat pump, boiler, heating, cooling, DHW, solar thermal and standby. The value grows during the day and restarts from zero at midnight; it is shown in minutes and recorded in long-term statistics. All are **disabled by default**.
 

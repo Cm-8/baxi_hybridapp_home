@@ -27,10 +27,10 @@ from custom_components.baxi_hybridapp_home.sensor import (
     WifiSignalSensor,
 )
 
-from .conftest import SOLAR_METRICS, values_response
+from .conftest import OPTIONAL_METRICS, values_response
 
-# Senza Flame status e senza i sensori solari (letti solo se abilitati).
-NO_FLAME = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in SOLAR_METRICS]
+# Senza Flame status e senza i sensori da abilitare (letti solo se abilitati).
+NO_FLAME = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in OPTIONAL_METRICS]
 
 
 @pytest.fixture

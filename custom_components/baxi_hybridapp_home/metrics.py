@@ -251,6 +251,13 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
         "solar_pump", "Stato circolatore solare",
         _make_mapper(_STATUS_ON_OFF, normalize=True),
     ),
+    # Valori calcolati dalla regolazione (#32): temperatura media usata dalla
+    # curva climatica e mandate richieste. Letti solo se il sensore è
+    # abilitato (READ_WHEN_ENABLED). Mandata richiesta = mandata massima del
+    # riscaldamento → la curva climatica è al limite.
+    SimpleMetricSpec("climate_avg_temp", "Temperatura media climatica", _parse_float),
+    SimpleMetricSpec("pdc_flow_setpoint_calc", "Set point mandata PDC caldo (calcolato)", _parse_float),
+    SimpleMetricSpec("heating_setpoint_calc", "Set point riscaldamento (calcolato)", _parse_float),
     # Collegamento del prodotto al cloud, calcolato dal cloud: 1 online,
     # 0 offline (-1 = irraggiungibile nella codifica Servitly). Cambia alla
     # disconnessione; l'alert "OFFLINE" arriva solo dopo un'ora.
@@ -349,6 +356,9 @@ READ_WHEN_ENABLED: dict[str, str] = {
     "solar_collector_temp": "baxi_solar_collector_temperature",
     "solar_storage_temp": "baxi_solar_storage_temperature",
     "solar_pump": "baxi_solar_pump",
+    "climate_avg_temp": "baxi_climate_average_temperature",
+    "pdc_flow_setpoint_calc": "baxi_pdc_flow_setpoint_calculated",
+    "heating_setpoint_calc": "baxi_heating_setpoint_calculated",
 }
 
 

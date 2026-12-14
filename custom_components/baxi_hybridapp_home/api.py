@@ -26,10 +26,11 @@ _LOGGER = logging.getLogger(__name__)
 # metricName dello scheduler sanitario (parsing proprio, fuori dalle tabelle di metrics.py).
 SANITARY_SCHEDULER_METRIC = "Schedulatore - Sanitario"
 # Tutte le metriche lette a ogni ciclo: semplici, scheduler sanitario, energia
-# (52 nomi; /data/lastValues ne accetta 50 per richiesta, oltre ne servono 2.
+# (55 nomi; /data/lastValues ne accetta 50 per richiesta, oltre ne servono 2.
 # Si chiedono solo quelle del modello, senza quelle che servono solo a entità
-# disattivate dalla configurazione o, per il solare, non abilitate (vedi
-# reads()): 48 sul CSI IN SPLIT E, senza Flame status né sensori solari).
+# disattivate dalla configurazione o a sensori da abilitare non abilitati
+# (solare, valori calcolati: vedi reads()): 48 sul CSI IN SPLIT E, senza
+# Flame status né sensori da abilitare).
 WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
     [spec.metric_name for spec in SIMPLE_METRICS if not spec.configuration]
     + [SANITARY_SCHEDULER_METRIC]

@@ -9,7 +9,7 @@ import pytest
 from custom_components.baxi_hybridapp_home import _SANITARY_SERVICES
 from custom_components.baxi_hybridapp_home.const import CONF_POLLING_INTERVAL, POLLING_INTERVAL_OPTIONS
 from custom_components.baxi_hybridapp_home.metrics import DAILY_MODE_TIME_METRICS, ENERGY_SENSOR_TYPES
-from custom_components.baxi_hybridapp_home.sensor import LEGIONELLA_SENSORS
+from custom_components.baxi_hybridapp_home.sensor import CALCULATED_SENSORS, LEGIONELLA_SENSORS
 
 PKG = Path(__file__).resolve().parents[1] / "custom_components" / "baxi_hybridapp_home"
 # Stessa regola di hassfest per chiavi di traduzione e stati.
@@ -54,6 +54,7 @@ def code_keys():
     found |= {("metrics.py", d.translation_key) for d in ENERGY_SENSOR_TYPES}
     found |= {("metrics.py", attr) for attr, _ in DAILY_MODE_TIME_METRICS}
     found |= {("sensor.py", spec[0]) for spec in LEGIONELLA_SENSORS}
+    found |= {("sensor.py", key) for _, key in CALCULATED_SENSORS}
     found |= {("__init__.py", spec[-1]) for spec in _SANITARY_SERVICES.values()}
     return found
 
