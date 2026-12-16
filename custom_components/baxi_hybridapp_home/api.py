@@ -730,24 +730,29 @@ class BaxiHybridAppAPI:
             return abs(expected - value) <= self._PENDING_DATETIME_TOLERANCE
         return expected == value
 
-    def _pending_hold(self, attr: str, value) -> bool:
-        """True se il valore letto va ignorato: attr ha una scrittura non ancora confermata."""
-        pending = self._pending.get(attr)
+    def _pending_hold(self, spec: SimpleMetricSpec, value) -> bool:
+        """True se il valore letto va ignorato: la metrica ha una scrittura non ancora confermata.
+
+        Nei log il nome della metrica (es. "Modo Impianto"), non l'attributo interno.
+        """
+        pending = self._pending.get(spec.attr)
         if pending is None:
             return False
         expected, expires_at = pending
         if self._pending_matches(expected, value):
-            del self._pending[attr]
-            _LOGGER.debug("✅ %s confermato dal cloud: %s", attr, value)
+            del self._pending[spec.attr]
+            _LOGGER.debug("✅ %s confermato dal cloud: %s", spec.metric_name, value)
             return False
         if _monotonic() < expires_at:
-            _LOGGER.debug("⏳ %s: il cloud riporta ancora %s, tengo il valore scritto %s", attr, value, expected)
+            _LOGGER.debug(
+                "⏳ %s: il cloud riporta ancora %s, tengo il valore scritto %s",
+                spec.metric_name, value, expected,
+            )
             return True
-        del self._pending[attr]
+        del self._pending[spec.attr]
         _LOGGER.warning(
-            "⚠️ %s: il valore scritto (%s) non è arrivato sul cloud entro %d minuti, "
-            "torno a quello letto (%s)",
-            attr, expected, WRITE_PENDING_SECONDS // 60, value,
+            "⚠️ %s: la caldaia non ha applicato %s entro %d minuti, il cloud riporta ancora %s",
+            spec.metric_name, expected, WRITE_PENDING_SECONDS // 60, value,
         )
         return False
 
@@ -789,7 +794,7 @@ class BaxiHybridAppAPI:
                 spec.metric_name, e, context[:300],
             )
             return
-        if self._pending_hold(spec.attr, value):
+        if self._pending_hold(spec, value):
             return
         setattr(self, spec.attr, value)
         setattr(self, f"{spec.attr}_timestamp", timestamp)

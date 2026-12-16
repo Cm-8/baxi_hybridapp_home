@@ -62,7 +62,11 @@ def test_unconfirmed_write_gives_way_to_the_cloud_with_a_warning(api, cloud, clo
         api.fetch_simple_metrics()
     assert api.setpoint_eco_temp == 46.0
     assert "setpoint_eco_temp" not in api._pending
-    assert any("setpoint_eco_temp" in r.getMessage() for r in caplog.records)
+    # Nome della metrica, non quello interno dell'attributo.
+    assert [r.getMessage() for r in caplog.records] == [
+        "⚠️ Set-point sanitario eco: la caldaia non ha applicato 47 entro 4 minuti, "
+        "il cloud riporta ancora 46.0",
+    ]
 
 
 def test_failed_request_keeps_the_written_value_pending(api, cloud, clock):

@@ -35,8 +35,9 @@ WRITE_GRACE_SECONDS = 30
 # conferma, per al massimo questi secondi (vedi BaxiHybridAppAPI.set_pending):
 # lo spegnimento del modo vacanza arriva sul cloud dopo ~2,5 minuti, e le
 # letture intermedie (anche quelle avviate da altre scritture) riportavano il
-# valore vecchio.
-WRITE_PENDING_SECONDS = 300
+# valore vecchio. 4 minuti: margine sul caso più lento visto, e con il
+# polling di 2 minuti lo stato vero torna al ciclo dopo 4:30 invece che 6:30.
+WRITE_PENDING_SECONDS = 240
 
 DOMAIN = "baxi_hybridapp_home"
 
