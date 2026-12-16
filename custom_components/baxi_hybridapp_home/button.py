@@ -10,8 +10,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from .const import COMMAND_ID_BOOST_SANITARIO, DOMAIN, WRITE_GRACE_SECONDS
-from .device import async_add_provided_entities, build_device_info
+from .const import DOMAIN, WRITE_GRACE_SECONDS
+from .device import async_add_provided_entities, async_write, build_device_info
 import logging
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,9 +65,7 @@ class BaxiBoostButton(ButtonEntity):
 
     async def async_press(self):
         _LOGGER.info("🚀 Avvio boost sanitario")
-        ok = await self.hass.async_add_executor_job(
-            self._api.send_command, COMMAND_ID_BOOST_SANITARIO,
-        )
+        ok = await async_write(self.hass, self._api.write_command, "boost")
         if not ok:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="boost_failed")
         await self.hass.services.async_call(

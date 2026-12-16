@@ -207,6 +207,18 @@
     },
     "boost_duration_failed": {
       "message": "Impostazione della durata del boost sanitario a {value} min non riuscita: il cloud Baxi non ha accettato la richiesta."
+    },
+    "write_unverified_model": {
+      "message": "Le modifiche da Home Assistant non sono ancora verificate sul modello {model}, quindi non è stato inviato nulla. Allega la diagnostica dell'integrazione alla issue #25 del progetto per abilitarle."
+    },
+    "write_catalog_unavailable": {
+      "message": "Il catalogo dei comandi del modello non si è potuto leggere dal cloud Baxi, quindi non è stato inviato nulla. Riprova tra qualche minuto."
+    },
+    "write_unsupported": {
+      "message": "Il modello {model} non supporta questa modifica."
+    },
+    "write_out_of_range": {
+      "message": "Il valore {value} è fuori dall'intervallo accettato dal modello {model} (da {min} a {max})."
     }
   },
   "device_automation": {

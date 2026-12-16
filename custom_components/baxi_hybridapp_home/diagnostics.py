@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant
 from .api import READ_METRIC_NAMES, WIRED_METRIC_NAMES
 from .const import INTEGRATION_VERSION
 from .metrics import ENERGY_SENSOR_TYPES, SIMPLE_METRICS
+from .writes import VERIFIED_DEFINITIONS, WRITE_TARGETS, catalog_by_name, find_target
 
 # thingId: identificativo del device sul cloud, non serve per le segnalazioni
 # (il modello è già in thing_definition_*).
@@ -78,6 +79,21 @@ def _recent_changes(api) -> dict[str, Any]:
             history = f"lettura non riuscita: {err}"
         changes[name] = history if history is not None else "lettura non riuscita"
     return changes
+
+
+def _writes_summary(api, capabilities: dict) -> dict:
+    """Modello verificato per le scritture e nome trovato nel catalogo per ognuna."""
+    commands = catalog_by_name(capabilities.get("commands"))
+    parameters = catalog_by_name(capabilities.get("configuration_parameters"))
+    found = {}
+    for key, target in WRITE_TARGETS.items():
+        entry = find_target(target, commands, parameters)
+        found[key] = entry["name"] if entry else None
+    return {
+        "definition_verified": api.thingDefinitionId in VERIFIED_DEFINITIONS,
+        "catalog_read": bool(commands or parameters),
+        "found": found,
+    }
 
 
 def _compact_commands(items: list) -> list[dict]:
@@ -207,6 +223,9 @@ async def async_get_config_entry_diagnostics(
                 "warning_count_7d": api.warning_count_7d,
             },
         },
+        # Scritture: modello verificato e nome trovato nel catalogo per ognuna
+        # (None = il modello non la ha). Serve ad abilitare un modello nuovo.
+        "writes": _writes_summary(api, capabilities),
         "capabilities": {
             "commands": _compact_commands(capabilities.get("commands")),
             "configuration_parameters": _compact_parameters(

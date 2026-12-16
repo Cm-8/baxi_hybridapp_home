@@ -11,11 +11,33 @@ custom_components/baxi_hybridapp_home/device.py
 
 import logging
 
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
+from .api import BaxiWriteUnavailable
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def async_write(hass, func, *args) -> bool:
+    """Esegue una scrittura dell'API (write_parameter / write_command) nell'executor.
+
+    Ritorna False se il cloud rifiuta la richiesta: il chiamante solleva il
+    suo errore tradotto. Se la scrittura non è disponibile sul modello
+    (BaxiWriteUnavailable) solleva subito un errore che lo spiega.
+    """
+    try:
+        return await hass.async_add_executor_job(func, *args)
+    except BaxiWriteUnavailable as err:
+        placeholders = {"model": err.model}
+        placeholders.update({k: f"{v:g}" if isinstance(v, float) else str(v) for k, v in err.details.items()})
+        error = ServiceValidationError if err.reason == "out_of_range" else HomeAssistantError
+        raise error(
+            translation_domain=DOMAIN,
+            translation_key=f"write_{err.reason}",
+            translation_placeholders=placeholders,
+        ) from err
 
 
 def build_device_info(api) -> dict:

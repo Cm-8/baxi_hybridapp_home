@@ -20,25 +20,25 @@ from homeassistant.helpers import entity_registry as er
 from .api import BaxiHybridAppAPI
 from .const import (
     DOMAIN,
-    PARAM_ID_SETPOINT_COMFORT, PARAM_ID_SETPOINT_ECO,
     SANITARY_MIN_TEMP, SANITARY_MAX_TEMP,
     WRITE_GRACE_SECONDS,
 )
 from .coordinator import BaxiConfigEntry, BaxiDataUpdateCoordinator, BaxiRuntimeData, polling_interval
+from .device import async_write
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["sensor", "water_heater", "button", "binary_sensor", "select", "number", "datetime", "switch"]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-# Servizi setpoint sanitario: nome → (parameter ID, attributo api, nome nel
+# Servizi setpoint sanitario: nome → (scrittura di writes.py, attributo api, nome nel
 # Logbook, unique_id del water_heater per il Logbook, chiave dell'errore tradotto).
 # L'entity_id si risolve dal registro: dipende dal nome del dispositivo e
 # dagli eventuali rinomi, non va scritto fisso.
 _SANITARY_SERVICES = {
-    "set_comfort": (PARAM_ID_SETPOINT_COMFORT, "setpoint_comfort_temp", "Sanitario Comfort",
+    "set_comfort": ("setpoint_comfort", "setpoint_comfort_temp", "Sanitario Comfort",
                     "baxi_water_heater_comfort", "comfort_setpoint_failed"),
-    "set_eco": (PARAM_ID_SETPOINT_ECO, "setpoint_eco_temp", "Sanitario Eco",
+    "set_eco": ("setpoint_eco", "setpoint_eco_temp", "Sanitario Eco",
                 "baxi_water_heater_eco", "eco_setpoint_failed"),
 }
 
@@ -73,13 +73,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     async def handle_set_sanitary(call: ServiceCall) -> None:
         """Imposta il setpoint sanitario Comfort o Eco (solo temperatura)."""
-        param_id, attr, label, unique_id, error_key = _SANITARY_SERVICES[call.service]
+        write_key, attr, label, unique_id, error_key = _SANITARY_SERVICES[call.service]
         runtime = _loaded_runtime(hass)
         value = call.data["value"]  # range già validato dallo schema
 
-        ok = await hass.async_add_executor_job(
-            runtime.api.set_configuration_parameter, param_id, value,
-        )
+        ok = await async_write(hass, runtime.api.write_parameter, write_key, value)
         if not ok:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

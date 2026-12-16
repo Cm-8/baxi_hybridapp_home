@@ -20,6 +20,10 @@ from .const import (
 from .metrics import (
     DISABLED_BY_CONFIG, READ_WHEN_ENABLED, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
 )
+from .writes import (
+    FALLBACK_DEFINITION, VERIFIED_DEFINITIONS, WRITE_TARGETS,
+    catalog_by_name, find_target, value_range,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -98,6 +102,27 @@ class BaxiConnectionError(BaxiApiError):
     """Cloud Servitly non raggiungibile (rete, timeout, errore server)."""
 
 
+# Motivi di BaxiWriteUnavailable: ognuno ha il suo errore tradotto "write_<motivo>".
+WRITE_UNAVAILABLE_REASONS = ("unverified_model", "catalog_unavailable", "unsupported", "out_of_range")
+
+
+class BaxiWriteUnavailable(Exception):
+    """Scrittura non disponibile su questo modello: non è un rifiuto del cloud.
+
+    `reason`: "unverified_model" (definizione non in VERIFIED_DEFINITIONS),
+    "catalog_unavailable" (catalogo del modello non letto, si ritenta alla
+    scrittura dopo), "unsupported" (nome non nel catalogo o tipo diverso),
+    "out_of_range" (valore fuori dall'intervallo del catalogo; `details` ha
+    value, min e max).
+    """
+
+    def __init__(self, reason: str, model: str, **details) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.model = model
+        self.details = details
+
+
 class BaxiHybridAppAPI:
     BASE_URL = "https://baxi.servitly.com/api"
     LOGIN_URL = BASE_URL + "/identity/users/login?apiKey=" + APIKEY
@@ -161,6 +186,9 @@ class BaxiHybridAppAPI:
         # Catalogo completo, riusato da fetch_capabilities: è statico per
         # modello e scaricarlo di nuovo rallenta l'avvio con il debug attivo.
         self._metric_catalog: list | None = None
+        # Cataloghi comandi e parametri per nome (vedi resolve_write): letti
+        # alla prima scrittura e tenuti fino al riavvio.
+        self._write_catalog: tuple[dict, dict] | None = None
         # Attributi di READ_WHEN_ENABLED con il sensore abilitato: aggiornati
         # dal coordinator a ogni ciclo dal registro delle entità.
         self.enabled_optional: frozenset[str] = frozenset()
@@ -1352,3 +1380,66 @@ class BaxiHybridAppAPI:
             return True
         _LOGGER.error("❌ Errore PUT parametro %s → %s", parameter_id, response.text)
         return False
+
+    # ✍️ Scritture per nome (writes.py): ID cercati nel catalogo del modello
+    def _load_write_catalog(self) -> tuple[dict, dict] | None:
+        """Cataloghi comandi e parametri del modello per nome, o None se non si leggono."""
+        if self._write_catalog is not None:
+            return self._write_catalog
+        if not self.thingDefinitionId:
+            return None
+        base = f"{self.BASE_URL}/inventory/thingDefinitions/{self.thingDefinitionId}"
+        commands = self._http_get_json(f"{base}/commands")
+        parameters = self._http_get_json(f"{base}/configurationParameters")
+        if not isinstance(commands, list) or not isinstance(parameters, list):
+            _LOGGER.warning("⚠️ Cataloghi comandi/parametri del modello non disponibili")
+            return None
+        self._write_catalog = (catalog_by_name(commands), catalog_by_name(parameters))
+        return self._write_catalog
+
+    def resolve_write(self, key: str) -> tuple[str, dict]:
+        """ID e voce del catalogo per la scrittura `key` (WRITE_TARGETS).
+
+        Solleva BaxiWriteUnavailable se il modello non è verificato, se il
+        catalogo non si legge (salvo sul CSI IN SPLIT E, dove valgono gli ID
+        di const.py) o se il modello non ha la scrittura.
+        """
+        if not self.thingId:
+            self.get_thingid()  # porta anche la definizione del modello
+        target = WRITE_TARGETS[key]
+        definition = self.thingDefinitionId
+        model = self.thingDefinitionName or self.thingModel or "?"
+        if definition is None:
+            raise BaxiWriteUnavailable("catalog_unavailable", model)
+        if definition not in VERIFIED_DEFINITIONS:
+            _LOGGER.warning(
+                "⚠️ Scrittura %s non inviata: modello %s (%s) non ancora verificato",
+                key, model, definition,
+            )
+            raise BaxiWriteUnavailable("unverified_model", model)
+        catalog = self._load_write_catalog()
+        if catalog is None:
+            if definition == FALLBACK_DEFINITION and target.fallback_id:
+                return target.fallback_id, {}
+            raise BaxiWriteUnavailable("catalog_unavailable", model)
+        entry = find_target(target, *catalog)
+        if entry is None:
+            _LOGGER.warning("⚠️ Scrittura %s non presente nel catalogo del modello %s", key, model)
+            raise BaxiWriteUnavailable("unsupported", model)
+        return entry["id"], entry
+
+    def write_parameter(self, key: str, value: float | int | str) -> bool:
+        """Scrive il parametro `key` (WRITE_TARGETS); False se il cloud lo rifiuta."""
+        parameter_id, entry = self.resolve_write(key)
+        limits = value_range(entry)
+        if limits and isinstance(value, (int, float)) and not limits[0] <= value <= limits[1]:
+            raise BaxiWriteUnavailable(
+                "out_of_range", self.thingDefinitionName or "?",
+                value=value, min=limits[0], max=limits[1],
+            )
+        return self.set_configuration_parameter(parameter_id, value)
+
+    def write_command(self, key: str) -> bool:
+        """Invia il comando `key` (WRITE_TARGETS); False se il cloud lo rifiuta."""
+        command_id, _ = self.resolve_write(key)
+        return self.send_command(command_id)

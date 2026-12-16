@@ -207,6 +207,18 @@
     },
     "boost_duration_failed": {
       "message": "Setting the DHW boost duration to {value} min failed: the Baxi cloud did not accept the request."
+    },
+    "write_unverified_model": {
+      "message": "Changes from Home Assistant are not yet verified on the {model} model, so nothing was sent. Attach the diagnostics of the integration to issue #25 of the project to enable them."
+    },
+    "write_catalog_unavailable": {
+      "message": "The command catalog of the boiler model could not be read from the Baxi cloud, so nothing was sent. Try again in a few minutes."
+    },
+    "write_unsupported": {
+      "message": "The {model} model does not support this change."
+    },
+    "write_out_of_range": {
+      "message": "The value {value} is outside the range accepted by the {model} model ({min} to {max})."
     }
   },
   "device_automation": {

@@ -5,7 +5,8 @@ Modo Impianto: Automatico / Solo Sanitario / Standby (stato da api.system_mode).
 Modo Stagione: Estate / Inverno / Estate/Inverno automatico / Estate/Inverno
 remoto (stato da api.season_mode, metrica "Modo Stagione").
 
-La scrittura usa PUT /data/commands?commandId=...&thingId=... con body vuoto.
+La scrittura invia il comando dell'opzione (PUT /data/commands con body
+vuoto), con l'ID cercato per nome nel catalogo del modello (writes.py).
 
 custom_components/baxi_hybridapp_home/select.py
 """
@@ -18,29 +19,19 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
-from .const import (
-    DOMAIN,
-    WRITE_GRACE_SECONDS,
-    COMMAND_ID_MODE_AUTOMATICO,
-    COMMAND_ID_MODE_SOLO_SANITARIO,
-    COMMAND_ID_MODE_STANDBY,
-    COMMAND_ID_SEASON_ESTATE,
-    COMMAND_ID_SEASON_INVERNO,
-    COMMAND_ID_SEASON_AUTOMATICO,
-    COMMAND_ID_SEASON_REMOTO,
-)
-from .device import async_add_provided_entities, build_device_info
+from .const import DOMAIN, WRITE_GRACE_SECONDS
+from .device import async_add_provided_entities, async_write, build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
 # Scritture verso il device: una alla volta.
 PARALLEL_UPDATES = 1
 
-# Mapping opzione leggibile → commandId Servitly
+# Mapping opzione leggibile → comando (WRITE_TARGETS in writes.py)
 _MODE_TO_COMMAND: dict[str, str] = {
-    "Automatico":     COMMAND_ID_MODE_AUTOMATICO,
-    "Solo Sanitario": COMMAND_ID_MODE_SOLO_SANITARIO,
-    "Standby":        COMMAND_ID_MODE_STANDBY,
+    "Automatico":     "mode_automatico",
+    "Solo Sanitario": "mode_solo_sanitario",
+    "Standby":        "mode_standby",
 }
 
 MODE_OPTIONS: list[str] = list(_MODE_TO_COMMAND.keys())
@@ -48,10 +39,10 @@ MODE_OPTIONS: list[str] = list(_MODE_TO_COMMAND.keys())
 # Le opzioni devono combaciare con le stringhe prodotte dal mapper della
 # metrica "Modo Stagione" (season_mode in metrics.py: 0001-0004).
 _SEASON_TO_COMMAND: dict[str, str] = {
-    "Estate":                    COMMAND_ID_SEASON_ESTATE,
-    "Inverno":                   COMMAND_ID_SEASON_INVERNO,
-    "Estate/Inverno automatico": COMMAND_ID_SEASON_AUTOMATICO,
-    "Estate/Inverno remoto":     COMMAND_ID_SEASON_REMOTO,
+    "Estate":                    "season_estate",
+    "Inverno":                   "season_inverno",
+    "Estate/Inverno automatico": "season_automatico",
+    "Estate/Inverno remoto":     "season_remoto",
 }
 
 SEASON_OPTIONS: list[str] = list(_SEASON_TO_COMMAND.keys())
@@ -62,8 +53,8 @@ class BaxiSystemModeSelect(CoordinatorEntity, SelectEntity):
     SelectEntity per il modo impianto Baxi.
 
     Stato corrente: letto da api.system_mode (valori "Automatico",
-    "Solo Sanitario", "Standby"). Scrittura: PUT /data/commands con il
-    commandId corrispondente all'opzione selezionata.
+    "Solo Sanitario", "Standby"). Scrittura: il comando dell'opzione,
+    cercato per nome nel catalogo del modello (writes.py).
     """
 
     _attr_has_entity_name = True
@@ -106,11 +97,8 @@ class BaxiSystemModeSelect(CoordinatorEntity, SelectEntity):
                 translation_placeholders={"option": option},
             )
 
-        _LOGGER.info("🔄 Cambio modo impianto → %s (commandId: %s)", option, command_id)
-        ok = await self.hass.async_add_executor_job(
-            self._api.send_command,
-            command_id,
-        )
+        _LOGGER.info("🔄 Cambio modo impianto → %s", option)
+        ok = await async_write(self.hass, self._api.write_command, command_id)
         if not ok:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -137,8 +125,8 @@ class BaxiSeasonModeSelect(CoordinatorEntity, SelectEntity):
     SelectEntity per il modo stagione Baxi.
 
     Stato corrente: letto da api.season_mode (valori "Estate", "Inverno",
-    "Estate/Inverno automatico", "Estate/Inverno remoto"). Scrittura:
-    PUT /data/commands con il commandId corrispondente all'opzione.
+    "Estate/Inverno automatico", "Estate/Inverno remoto"). Scrittura: il
+    comando dell'opzione, cercato per nome nel catalogo del modello.
     """
 
     _attr_has_entity_name = True
@@ -181,11 +169,8 @@ class BaxiSeasonModeSelect(CoordinatorEntity, SelectEntity):
                 translation_placeholders={"option": option},
             )
 
-        _LOGGER.info("🔄 Cambio modo stagione → %s (commandId: %s)", option, command_id)
-        ok = await self.hass.async_add_executor_job(
-            self._api.send_command,
-            command_id,
-        )
+        _LOGGER.info("🔄 Cambio modo stagione → %s", option)
+        ok = await async_write(self.hass, self._api.write_command, command_id)
         if not ok:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

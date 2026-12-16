@@ -15,11 +15,10 @@ from homeassistant.exceptions import HomeAssistantError
 import asyncio
 from .const import (
     DOMAIN,
-    PARAM_ID_SETPOINT_COMFORT, PARAM_ID_SETPOINT_ECO,
     SANITARY_MIN_TEMP, SANITARY_MAX_TEMP,
     WRITE_GRACE_SECONDS,
 )
-from .device import async_add_provided_entities, build_device_info
+from .device import async_add_provided_entities, async_write, build_device_info
 from homeassistant.util import dt as dt_util
 
 # Scritture verso il device: una alla volta.
@@ -156,18 +155,7 @@ class BaxiSanitaryComfort(BaxiSanitaryBase, WaterHeaterEntity):
         # clamp 30..52
         new_t = max(self.min_temp, min(self.max_temp, float(new_t)))
     
-        param_id = PARAM_ID_SETPOINT_COMFORT
-    
-        # fallback sicurezza
-        if not param_id:
-            # Se non hai ancora messo gli ID, aggiorna solo localmente per test UI
-            self._api.setpoint_comfort_temp = new_t
-            self.async_write_ha_state()
-            return
-    
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter, param_id, int(new_t)
-        )
+        ok = await async_write(self.hass, self._api.write_parameter, "setpoint_comfort", int(new_t))
     
         if not ok:
             self._raise_write_failed("comfort_setpoint_failed", new_t)
@@ -282,17 +270,7 @@ class BaxiSanitaryEco(BaxiSanitaryBase, WaterHeaterEntity):
         # clamp 30..52
         new_t = max(self.min_temp, min(self.max_temp, float(new_t)))
     
-        param_id = PARAM_ID_SETPOINT_ECO
-    
-        if not param_id:
-            # Se non hai ancora messo gli ID, aggiorna solo localmente per test UI
-            self._api.setpoint_eco_temp = new_t
-            self.async_write_ha_state()
-            return
-    
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter, param_id, int(new_t)
-        )
+        ok = await async_write(self.hass, self._api.write_parameter, "setpoint_eco", int(new_t))
     
         if not ok:
             self._raise_write_failed("eco_setpoint_failed", new_t)

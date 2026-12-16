@@ -36,7 +36,7 @@ Other systems supported by the Baxi HybridApp, **not yet tested** with this inte
 - Artemis systems
 - Luna OpenTherm built-in systems
 
-Readings may partly work; the controls use model-specific commands and may not. **Help us support more systems:** download the diagnostics and attach it to [the diagnostics collection issue](https://github.com/Cm-8/baxi_hybridapp_home/issues/25) — especially hybrid systems with a gas boiler, solar thermal, multi-zone, Artemis and Luna OpenTherm systems.
+Readings may partly work. Controls (DHW setpoints, system and season mode, boost, cooling setpoint, holiday mode) are sent only on the Baxi cloud models whose commands have been checked on a diagnostic: **CSI IN SPLIT E**, **CSI IN SPLIT H** and **LUNA IN PLUS AIR** (on the last two they still need a field test). On other models a control shows an error asking for the diagnostics, and nothing is sent to the boiler. The model name is in the diagnostics, under `device` → `thing_definition_name`. **Help us support more systems:** download the diagnostics and attach it to [the diagnostics collection issue](https://github.com/Cm-8/baxi_hybridapp_home/issues/25) — especially hybrid systems with a gas boiler, solar thermal, multi-zone, Artemis and Luna OpenTherm systems.
 
 
 ---

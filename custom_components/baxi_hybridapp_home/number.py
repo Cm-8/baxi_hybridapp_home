@@ -25,13 +25,11 @@ from homeassistant.util import slugify
 
 from .const import (
     DOMAIN,
-    PARAM_ID_BOOST_MAX_DURATION,
-    PARAM_ID_SETPOINT_RAFFRESCAMENTO,
     BOOST_MIN_MINUTES, BOOST_MAX_MINUTES,
     COOLING_MIN_TEMP, COOLING_MAX_TEMP,
     WRITE_GRACE_SECONDS,
 )
-from .device import async_add_provided_entities, build_device_info
+from .device import async_add_provided_entities, async_write, build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +42,8 @@ class BaxiCoolingSetpointNumber(CoordinatorEntity, NumberEntity):
     NumberEntity per il set-point di raffrescamento Baxi.
 
     Stato corrente: api.setpoint_raffrescamento_temp. Scrittura:
-    PUT /data/configurationParameters con PARAM_ID_SETPOINT_RAFFRESCAMENTO.
+    PUT /data/configurationParameters, parametro "Set-point raffrescamento"
+    cercato per nome nel catalogo del modello (writes.py).
     """
 
     _attr_has_entity_name = True
@@ -89,11 +88,7 @@ class BaxiCoolingSetpointNumber(CoordinatorEntity, NumberEntity):
         new_t = max(COOLING_MIN_TEMP, min(COOLING_MAX_TEMP, float(value)))
 
         _LOGGER.info("🔄 Cambio setpoint raffrescamento → %s °C", new_t)
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter,
-            PARAM_ID_SETPOINT_RAFFRESCAMENTO,
-            int(new_t),
-        )
+        ok = await async_write(self.hass, self._api.write_parameter, "setpoint_cooling", int(new_t))
 
         if not ok:
             raise HomeAssistantError(
@@ -173,9 +168,7 @@ class BaxiBoostDurationNumber(CoordinatorEntity, NumberEntity):
         minutes = int(max(BOOST_MIN_MINUTES, min(BOOST_MAX_MINUTES, float(value))))
 
         _LOGGER.info("🔄 Cambio durata boost sanitario → %s min", minutes)
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter, PARAM_ID_BOOST_MAX_DURATION, minutes,
-        )
+        ok = await async_write(self.hass, self._api.write_parameter, "boost_duration", minutes)
         if not ok:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

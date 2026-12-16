@@ -12,6 +12,8 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.baxi_hybridapp_home import async_setup
 from custom_components.baxi_hybridapp_home.coordinator import BaxiDataUpdateCoordinator, BaxiRuntimeData
 
+from .conftest import writable
+
 
 class FakeHass:
     def __init__(self, entries=()):
@@ -59,6 +61,7 @@ def test_rejected_password_during_cycle_starts_reauth_at_once(api, monkeypatch):
 
 
 def test_sanitary_service_logs_on_the_real_entity(api, monkeypatch):
+    writable(api)
     monkeypatch.setattr(api, "set_configuration_parameter", lambda pid, value: True)
     registry = SimpleNamespace(
         async_get_entity_id=lambda platform, domain, uid:
