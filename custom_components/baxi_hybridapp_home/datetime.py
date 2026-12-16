@@ -94,7 +94,7 @@ class BaxiHolidayModeEnd(CoordinatorEntity, DateTimeEntity):
 
         _LOGGER.info("✅ Fine vacanza aggiornata a %s", value.isoformat())
         # Optimistic + pulizia di un eventuale staging residuo.
-        self._api.holiday_mode_end = value
+        self._api.set_pending("holiday_mode_end", value)
         self._runtime.holiday_staged_end = None
         self.async_write_ha_state()
         await self._log(f"fine aggiornata a {value.isoformat()}")

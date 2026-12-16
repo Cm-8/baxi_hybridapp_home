@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import parse_qs, quote_plus, urlparse
 from .const import (
     APIKEY, TENANT, DEV_BROWSER,
-    DEV_MODEL, DEV_ID, PLATFORM,
+    DEV_MODEL, DEV_ID, PLATFORM, WRITE_PENDING_SECONDS,
 )
 from .metrics import (
     DISABLED_BY_CONFIG, READ_WHEN_ENABLED, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
@@ -44,6 +44,9 @@ WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
 # stessa lettura multipla del ciclo (vedi fetch_all_metrics).
 CONFIG_METRIC_NAMES: tuple[str, ...] = tuple(
     spec.metric_name for spec in SIMPLE_METRICS if spec.configuration
+)
+CONFIG_ATTRS: frozenset[str] = frozenset(
+    spec.attr for spec in SIMPLE_METRICS if spec.configuration
 )
 # Tutte le metriche lette dall'integrazione.
 READ_METRIC_NAMES: tuple[str, ...] = WIRED_METRIC_NAMES + CONFIG_METRIC_NAMES
@@ -242,6 +245,8 @@ class BaxiHybridAppAPI:
         self._bulk_samples: dict[str, dict] | None = None
         # Ultima lettura riuscita della configurazione (time.monotonic), None = mai.
         self._config_read_at: float | None = None
+        # Valori scritti in attesa di conferma dal cloud: attr → (valore, scadenza monotonic).
+        self._pending: dict[str, tuple[object, float]] = {}
 
     def login(self):
         """Esegue il login e solleva eccezioni tipizzate.
@@ -703,6 +708,49 @@ class BaxiHybridAppAPI:
     # su impianto solo elettrico — issue #6).
     _NO_DATA_SENTINELS = frozenset({"---", ""})
 
+    # ---------------- Valori scritti in attesa di conferma ----------------
+    # Tolleranza per le date (fine vacanza): il device può arrotondare i secondi.
+    _PENDING_DATETIME_TOLERANCE = timedelta(seconds=60)
+
+    def set_pending(self, attr: str, value) -> None:
+        """Mostra subito un valore appena scritto e lo tiene finché il cloud non lo conferma.
+
+        Il device ri-pubblica la metrica con ritardo (lo spegnimento del modo
+        vacanza fino a ~2,5 minuti): fino ad allora le letture riportano il
+        valore vecchio e l'entità tornerebbe indietro. Una lettura diversa dal
+        valore scritto viene ignorata finché non arriva quello scritto, per al
+        massimo WRITE_PENDING_SECONDS; dopo vale di nuovo il cloud (la
+        scrittura non ha avuto effetto) con un warning.
+        """
+        setattr(self, attr, value)
+        self._pending[attr] = (value, _monotonic() + WRITE_PENDING_SECONDS)
+
+    def _pending_matches(self, expected, value) -> bool:
+        if isinstance(expected, datetime) and isinstance(value, datetime):
+            return abs(expected - value) <= self._PENDING_DATETIME_TOLERANCE
+        return expected == value
+
+    def _pending_hold(self, attr: str, value) -> bool:
+        """True se il valore letto va ignorato: attr ha una scrittura non ancora confermata."""
+        pending = self._pending.get(attr)
+        if pending is None:
+            return False
+        expected, expires_at = pending
+        if self._pending_matches(expected, value):
+            del self._pending[attr]
+            _LOGGER.debug("✅ %s confermato dal cloud: %s", attr, value)
+            return False
+        if _monotonic() < expires_at:
+            _LOGGER.debug("⏳ %s: il cloud riporta ancora %s, tengo il valore scritto %s", attr, value, expected)
+            return True
+        del self._pending[attr]
+        _LOGGER.warning(
+            "⚠️ %s: il valore scritto (%s) non è arrivato sul cloud entro %d minuti, "
+            "torno a quello letto (%s)",
+            attr, expected, WRITE_PENDING_SECONDS // 60, value,
+        )
+        return False
+
     # ---------------- Dispatcher metriche semplici ----------------
     def _bulk_sample(self, metric_name: str) -> dict | None:
         """Campione della lettura multipla del ciclo corrente, se presente (vedi fetch_all_metrics)."""
@@ -740,6 +788,8 @@ class BaxiHybridAppAPI:
                 "⚠️ Parsing fallito (%s): %s — response: %s",
                 spec.metric_name, e, context[:300],
             )
+            return
+        if self._pending_hold(spec.attr, value):
             return
         setattr(self, spec.attr, value)
         setattr(self, f"{spec.attr}_timestamp", timestamp)
@@ -813,16 +863,24 @@ class BaxiHybridAppAPI:
         self._apply_simple_specs((spec for spec in SIMPLE_METRICS if not spec.configuration), cycle=True)
         # "Data/Ora fine modo vacanza" è calcolata dal cloud: a vacanza spenta
         # non arriva vuota ma con l'ora del suo ultimo ricalcolo (circa ogni 2
-        # ore). È una data di fine valida solo a vacanza attiva.
+        # ore). È una data di fine valida solo a vacanza attiva (anche se
+        # attiva o spenta solo come valore scritto in attesa di conferma).
         if self.holiday_mode != "On":
             self.holiday_mode_end = None
             self.holiday_mode_end_timestamp = None
+            self._pending.pop("holiday_mode_end", None)
 
     def config_due(self) -> bool:
-        """La configurazione va (ri)letta? Mai letta, o letta più di CONFIG_REFRESH_SECONDS fa."""
+        """La configurazione va (ri)letta?
+
+        Mai letta, letta più di CONFIG_REFRESH_SECONDS fa, oppure un suo
+        parametro scritto è in attesa di conferma (vedi set_pending): si
+        rilegge a ogni ciclo finché non arriva o non scade.
+        """
         return (
             self._config_read_at is None
             or _monotonic() - self._config_read_at >= self.CONFIG_REFRESH_SECONDS
+            or any(attr in self._pending for attr in CONFIG_ATTRS)
         )
 
     def invalidate_config(self) -> None:

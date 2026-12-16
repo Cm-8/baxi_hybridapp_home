@@ -31,6 +31,13 @@ DEFAULT_POLLING_INTERVAL = 5
 # precedente (visto su setpoint raffrescamento e modo impianto).
 WRITE_GRACE_SECONDS = 30
 
+# Dopo una scrittura il valore inviato resta in UI finché il cloud non lo
+# conferma, per al massimo questi secondi (vedi BaxiHybridAppAPI.set_pending):
+# lo spegnimento del modo vacanza arriva sul cloud dopo ~2,5 minuti, e le
+# letture intermedie (anche quelle avviate da altre scritture) riportavano il
+# valore vecchio.
+WRITE_PENDING_SECONDS = 300
+
 DOMAIN = "baxi_hybridapp_home"
 
 APIKEY = "%2FY0ZcwoKJDmtRjXZzsOUmSJUoVQgT5Pka3F38EoD8ng0"

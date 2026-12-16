@@ -98,7 +98,7 @@ class BaxiCoolingSetpointNumber(CoordinatorEntity, NumberEntity):
             )
 
         # 1) Aggiorna subito in locale (optimistic UI)
-        self._api.setpoint_raffrescamento_temp = new_t
+        self._api.set_pending("setpoint_raffrescamento_temp", new_t)
         self.async_write_ha_state()
 
         # Logbook + evento bus per le automazioni (stesso schema dei sanitari)
@@ -176,7 +176,7 @@ class BaxiBoostDurationNumber(CoordinatorEntity, NumberEntity):
                 translation_placeholders={"value": str(minutes)},
             )
 
-        self._api.boost_max_duration = float(minutes)
+        self._api.set_pending("boost_max_duration", float(minutes))
         self.async_write_ha_state()
         await self.hass.services.async_call(
             "logbook", "log",

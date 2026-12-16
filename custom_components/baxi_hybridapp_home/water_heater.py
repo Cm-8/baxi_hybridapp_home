@@ -162,7 +162,7 @@ class BaxiSanitaryComfort(BaxiSanitaryBase, WaterHeaterEntity):
 
         if ok:
             # 1) Aggiorna subito in locale (optimistic UI)
-            self._api.setpoint_comfort_temp = new_t
+            self._api.set_pending("setpoint_comfort_temp", new_t)
             self.async_write_ha_state()
 
             mode = "comfort"
@@ -277,7 +277,7 @@ class BaxiSanitaryEco(BaxiSanitaryBase, WaterHeaterEntity):
 
         if ok:
             # 1) Aggiorna subito in locale (optimistic UI)
-            self._api.setpoint_eco_temp = new_t
+            self._api.set_pending("setpoint_eco_temp", new_t)
             self.async_write_ha_state()
 
             mode = "eco"

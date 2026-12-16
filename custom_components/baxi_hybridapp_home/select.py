@@ -107,10 +107,11 @@ class BaxiSystemModeSelect(CoordinatorEntity, SelectEntity):
             )
 
         _LOGGER.info("✅ Modo impianto impostato a '%s'", option)
-        # Optimistic: la UI mostra subito la nuova modalità. Il refresh
-        # arriva dopo la grazia, quando il device ha ri-pubblicato la
-        # metrica (read-back) — senza bloccare la service call.
-        self._api.system_mode = option
+        # Optimistic: la UI mostra subito la nuova modalità e la tiene finché
+        # il cloud non la conferma (set_pending). Il refresh arriva dopo la
+        # grazia, quando il device ha ri-pubblicato la metrica (read-back),
+        # senza bloccare la service call.
+        self._api.set_pending("system_mode", option)
         self.async_write_ha_state()
         self.hass.async_create_task(self._grace_refresh())
 
@@ -180,7 +181,7 @@ class BaxiSeasonModeSelect(CoordinatorEntity, SelectEntity):
 
         _LOGGER.info("✅ Modo stagione impostato a '%s'", option)
         # Optimistic + refresh differito, come per il modo impianto.
-        self._api.season_mode = option
+        self._api.set_pending("season_mode", option)
         self.async_write_ha_state()
         self.hass.async_create_task(self._grace_refresh())
 

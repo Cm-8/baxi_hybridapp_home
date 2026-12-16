@@ -86,9 +86,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             )
 
         _LOGGER.info("✅ %s impostato a %s °C", label, value)
-        # Optimistic + refresh differito: un refresh immediato riporterebbe in
-        # UI il valore vecchio (il device ri-pubblica la misura con ritardo).
-        setattr(runtime.api, attr, float(value))
+        # Optimistic (tenuto finché il cloud non lo conferma, set_pending) +
+        # refresh differito: il device ri-pubblica la misura con ritardo.
+        runtime.api.set_pending(attr, float(value))
         runtime.coordinator.async_update_listeners()
         logbook = {"name": label, "message": f"impostato a {value}°C"}
         if entity_id := er.async_get(hass).async_get_entity_id("water_heater", DOMAIN, unique_id):

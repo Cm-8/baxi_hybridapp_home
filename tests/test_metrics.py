@@ -99,6 +99,8 @@ def test_system_operation_mode(raw, expected):
         ("0002", "Estate"), ("2", "Estate"),
         # Modo Stagione "Estate/Inverno automatico", in inverno (#25).
         ("0003", "Auto - Inverno"), ("3", "Auto - Inverno"),
+        # Solo Sanitario con la stagione Estate (impianto di test, 16/12).
+        ("000E", "Solo Sanitario - Estate"), ("e", "Solo Sanitario - Estate"),
         # L'estate automatica non è ancora stata osservata.
         ("0004", "Sconosciuto (0004)"),
     ],
