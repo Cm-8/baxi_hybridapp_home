@@ -6,9 +6,12 @@ import pytest
 
 from custom_components.baxi_hybridapp_home.api import METRIC_OF_ATTR, BaxiHybridAppAPI
 from custom_components.baxi_hybridapp_home.metrics import READ_WHEN_ENABLED
+from custom_components.baxi_hybridapp_home.writes import (
+    COMMAND, FALLBACK_DEFINITION, WRITE_TARGETS, catalog_by_name,
+)
 
-# Metriche del solare: lette solo con il sensore abilitato (di default no).
-SOLAR_METRICS = tuple(METRIC_OF_ATTR[attr] for attr in READ_WHEN_ENABLED)
+# Metriche lette solo con il sensore abilitato (di default no): solare, valori calcolati.
+OPTIONAL_METRICS = tuple(METRIC_OF_ATTR[attr] for attr in READ_WHEN_ENABLED)
 
 
 def values_response(value, timestamp=1_700_000_000_000):
@@ -21,6 +24,44 @@ def values_response(value, timestamp=1_700_000_000_000):
             }
         ]
     }
+
+
+# Range dei parametri nel catalogo del CSI IN SPLIT E.
+SPLIT_E_RANGES = {
+    "setpoint_comfort": (30, 52), "setpoint_eco": (30, 52),
+    "setpoint_cooling": (7, 30), "boost_duration": (10, 120),
+}
+
+
+def split_e_catalog() -> tuple[list, list]:
+    """Cataloghi comandi e parametri del CSI IN SPLIT E (gli ID di const.py), come dal cloud.
+
+    Senza le scritture della zona 1, che non hanno un ID di ripiego (il
+    termostato non esiste sugli ibridi).
+    """
+    commands, parameters = [], []
+    for key, target in WRITE_TARGETS.items():
+        if not target.fallback_id:
+            continue
+        entry = {"id": target.fallback_id, "name": target.names[0]}
+        if target.kind == COMMAND:
+            commands.append(entry)
+            continue
+        entry["type"] = target.value_type
+        if key in SPLIT_E_RANGES:
+            low, high = SPLIT_E_RANGES[key]
+            entry["minValue"], entry["maxValue"] = str(float(low)), str(float(high))
+        parameters.append(entry)
+    return commands, parameters
+
+
+def writable(client, definition=FALLBACK_DEFINITION, catalog=None):
+    """Impianto con la definizione del modello e il catalogo delle scritture già letto."""
+    client.thingDefinitionId = definition
+    client.thingDefinitionName = "CSI IN SPLIT E" if definition == FALLBACK_DEFINITION else "Modello"
+    commands, parameters = catalog or split_e_catalog()
+    client._write_catalog = (catalog_by_name(commands), catalog_by_name(parameters))
+    return client
 
 
 @pytest.fixture
@@ -43,6 +84,8 @@ class FakeCloud(dict):
       None = la richiesta del catalogo fallisce (default).
     - cloud.active_alerts / cloud.historical_alerts: risposte di /alerts e
       /historicalAlerts; None = la richiesta fallisce (default).
+    - cloud.commands / cloud.parameters: cataloghi comandi e parametri del
+      modello (liste); None = la richiesta fallisce (default).
     - cloud.calls: elenco delle richieste fatte, come ("values", nome),
       ("lastValues", [nomi]), ("catalog", None) o ("alerts", None).
     """
@@ -51,6 +94,8 @@ class FakeCloud(dict):
         super().__init__()
         self.last_values = None
         self.catalog = None
+        self.commands = None
+        self.parameters = None
         self.active_alerts = None
         self.historical_alerts = None
         self.calls = []
@@ -60,6 +105,12 @@ class FakeCloud(dict):
         if parsed.path.endswith("/metrics"):
             self.calls.append(("catalog", None))
             return self.catalog
+        if parsed.path.endswith("/commands"):
+            self.calls.append(("commands", None))
+            return self.commands
+        if parsed.path.endswith("/configurationParameters"):
+            self.calls.append(("parameters", None))
+            return self.parameters
         if parsed.path.endswith("/alerts"):
             self.calls.append(("alerts", None))
             return self.active_alerts

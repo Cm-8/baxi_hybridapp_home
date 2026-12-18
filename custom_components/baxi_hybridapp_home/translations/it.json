@@ -159,6 +159,9 @@
       "solar_collector_temperature": { "name": "Temp. Collettore Solare" },
       "solar_storage_temperature": { "name": "Temp. Accumulo Solare" },
       "solar_pump": { "name": "Circolatore Solare" },
+      "climate_average_temperature": { "name": "Temp. Media Climatica" },
+      "pdc_flow_setpoint_calculated": { "name": "Setpoint Mandata PDC (calcolato)" },
+      "heating_setpoint_calculated": { "name": "Setpoint Riscaldamento (calcolato)" },
       "wifi_signal": { "name": "Segnale WiFi" },
       "pdc_flow_rate": { "name": "Portata PDC" },
       "daily_time_heat_pump": { "name": "Tempo giornaliero PDC" },
@@ -222,6 +225,18 @@
     },
     "boost_duration_failed": {
       "message": "Impostazione della durata del boost sanitario a {value} min non riuscita: il cloud Baxi non ha accettato la richiesta."
+    },
+    "write_unverified_model": {
+      "message": "Le modifiche da Home Assistant non sono ancora verificate sul modello {model}, quindi non è stato inviato nulla. Allega la diagnostica dell'integrazione alla issue #25 del progetto per abilitarle."
+    },
+    "write_catalog_unavailable": {
+      "message": "Il catalogo dei comandi del modello non si è potuto leggere dal cloud Baxi, quindi non è stato inviato nulla. Riprova tra qualche minuto."
+    },
+    "write_unsupported": {
+      "message": "Il modello {model} non supporta questa modifica."
+    },
+    "write_out_of_range": {
+      "message": "Il valore {value} è fuori dall'intervallo accettato dal modello {model} (da {min} a {max})."
     }
   },
   "device_automation": {

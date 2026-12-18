@@ -20,7 +20,8 @@ entità (stesso unique_id) con il comportamento scelto dai dati del modello:
   fiamma accesa senza prelievo di acqua calda ("Sanitario on") e attributo
   `fiamma`.
 
-Scritture (dalla 0.10.0-beta.4, da verificare sul campo):
+Scritture (dalla 0.10.0-beta.4, da verificare sul campo; dalla beta.6 per
+nome nel catalogo del modello, come le altre: writes.py):
 - auto → comando Automatico, off → Spento, preset eco → Risparmio,
   preset none → Automatico;
 - heat / preset comfort → Comfort fino alla prossima fascia del programma,
@@ -29,6 +30,7 @@ Scritture (dalla 0.10.0-beta.4, da verificare sul campo):
   altrimenti Comfort con quella temperatura fino alla prossima fascia, poi la
   caldaia torna da sola ad Automatico e al programma. A zona spenta: errore.
 Senza una prossima fascia nota il Comfort dura fino a mezzanotte (ora italiana).
+I valori scritti restano in attesa di conferma del cloud (api.set_pending).
 
 custom_components/baxi_hybridapp_home/climate.py
 """
@@ -59,7 +61,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
 from .const import DOMAIN, WRITE_GRACE_SECONDS
-from .device import async_add_provided_entities, build_device_info
+from .device import async_add_provided_entities, async_write, build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,7 +210,7 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
             await self._write(
                 "temperature", self._api.set_zone1_setpoint, temperature,
             )
-            self._api.zone1_comfort_setpoint = temperature
+            self._api.set_pending("zone1_comfort_setpoint", temperature)
         else:
             await self._start_comfort(temperature)
         self._after_write()
@@ -255,7 +257,7 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
         if self._api.zone1_mode == zone_mode:
             return
         await self._write(zone_mode, self._api.set_zone1_mode, zone_mode)
-        self._api.zone1_mode = zone_mode
+        self._api.set_pending("zone1_mode", zone_mode)
         if zone_mode != "Comfort":
             self._api.zone1_comfort_end = None
         self._after_write()
@@ -270,13 +272,15 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
             f" a {temperature} °C" if temperature is not None else "",
             end.strftime("%d/%m %H:%M"),
         )
-        self._api.zone1_mode = "Comfort"
-        self._api.zone1_comfort_end = end
+        self._api.set_pending("zone1_mode", "Comfort")
+        self._api.set_pending("zone1_comfort_end", end)
         if temperature is not None:
-            self._api.zone1_comfort_setpoint = temperature
+            self._api.set_pending("zone1_comfort_setpoint", temperature)
 
     async def _write(self, action: str, func, *args) -> None:
-        ok = await self.hass.async_add_executor_job(func, *args)
+        # Modello non verificato o senza i comandi della zona: errore che lo
+        # spiega (async_write); False = rifiuto del cloud.
+        ok = await async_write(self.hass, func, *args)
         if not ok:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

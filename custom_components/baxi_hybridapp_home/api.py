@@ -15,12 +15,16 @@ from zoneinfo import ZoneInfo
 from urllib.parse import parse_qs, quote_plus, urlparse
 from .const import (
     APIKEY, TENANT, DEV_BROWSER,
-    DEV_MODEL, DEV_ID, PLATFORM,
+    DEV_MODEL, DEV_ID, PLATFORM, WRITE_PENDING_SECONDS,
 )
 from .metrics import (
     DISABLED_BY_CONFIG, READ_WHEN_ENABLED, SIMPLE_METRICS, SimpleMetricSpec, ENERGY_SENSOR_TYPES, _parse_float,
 )
 from .schedule import heating_schedule_state
+from .writes import (
+    FALLBACK_DEFINITION, VERIFIED_DEFINITIONS, WRITE_TARGETS, ZONE1_MODE_WRITES,
+    catalog_by_name, find_target, value_range,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,23 +32,13 @@ _LOGGER = logging.getLogger(__name__)
 SANITARY_SCHEDULER_METRIC = "Schedulatore - Sanitario"
 # Programma settimanale del riscaldamento della zona 1 (parsing in schedule.py).
 HEATING_SCHEDULE_METRIC = "Riscaldamento - Zona 1"
-# Comandi e parametri della zona 1 nei cataloghi del modello: comandi con gli
-# stessi nomi su ibridi e LUNA (ID diversi), parametri con nomi diversi
-# (prima il nome della LUNA, poi quello degli ibridi).
-ZONE1_COMMAND_NAMES = {
-    "Automatico": "Automatico - Zona 1",
-    "Risparmio": "Risparmio - Zona 1",
-    "Comfort": "Comfort - Zona 1",
-    "Spento": "Spento - Zona 1",
-}
-ZONE1_SETPOINT_PARAMS = ("setPointComfortZona1", "Set-point comfort zona 1")
-ZONE1_COMFORT_END_PARAMS = ("durataComfortZona1", "Durata comfort zona 1")
 # Tutte le metriche lette a ogni ciclo: semplici, scheduler sanitario e del
-# riscaldamento, energia (56 nomi; /data/lastValues ne accetta 50 per
+# riscaldamento, energia (59 nomi; /data/lastValues ne accetta 50 per
 # richiesta, oltre ne servono 2. Si chiedono solo quelle del modello, senza
-# quelle che servono solo a entità disattivate dalla configurazione o, per il
-# solare, non abilitate (vedi reads()): sul CSI IN SPLIT E, senza Flame
-# status, zone gestite dall'app né sensori solari, 48, quindi una richiesta).
+# quelle che servono solo a entità disattivate dalla configurazione o a
+# sensori da abilitare non abilitati (solare, valori calcolati: vedi
+# reads()): 48 sul CSI IN SPLIT E, senza Flame status, zone gestite dall'app
+# né sensori da abilitare, quindi una richiesta).
 WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
     [spec.metric_name for spec in SIMPLE_METRICS if not spec.configuration]
     + [SANITARY_SCHEDULER_METRIC, HEATING_SCHEDULE_METRIC]
@@ -54,6 +48,9 @@ WIRED_METRIC_NAMES: tuple[str, ...] = tuple(dict.fromkeys(
 # stessa lettura multipla del ciclo (vedi fetch_all_metrics).
 CONFIG_METRIC_NAMES: tuple[str, ...] = tuple(
     spec.metric_name for spec in SIMPLE_METRICS if spec.configuration
+)
+CONFIG_ATTRS: frozenset[str] = frozenset(
+    spec.attr for spec in SIMPLE_METRICS if spec.configuration
 )
 # Tutte le metriche lette dall'integrazione.
 READ_METRIC_NAMES: tuple[str, ...] = WIRED_METRIC_NAMES + CONFIG_METRIC_NAMES
@@ -111,6 +108,27 @@ class BaxiAuthError(BaxiApiError):
 
 class BaxiConnectionError(BaxiApiError):
     """Cloud Servitly non raggiungibile (rete, timeout, errore server)."""
+
+
+# Motivi di BaxiWriteUnavailable: ognuno ha il suo errore tradotto "write_<motivo>".
+WRITE_UNAVAILABLE_REASONS = ("unverified_model", "catalog_unavailable", "unsupported", "out_of_range")
+
+
+class BaxiWriteUnavailable(Exception):
+    """Scrittura non disponibile su questo modello: non è un rifiuto del cloud.
+
+    `reason`: "unverified_model" (definizione non in VERIFIED_DEFINITIONS),
+    "catalog_unavailable" (catalogo del modello non letto, si ritenta alla
+    scrittura dopo), "unsupported" (nome non nel catalogo o tipo diverso),
+    "out_of_range" (valore fuori dall'intervallo del catalogo; `details` ha
+    value, min e max).
+    """
+
+    def __init__(self, reason: str, model: str, **details) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.model = model
+        self.details = details
 
 
 class BaxiHybridAppAPI:
@@ -176,9 +194,9 @@ class BaxiHybridAppAPI:
         # Catalogo completo, riusato da fetch_capabilities: è statico per
         # modello e scaricarlo di nuovo rallenta l'avvio con il debug attivo.
         self._metric_catalog: list | None = None
-        # ID dei comandi e dei parametri della zona 1, cercati per nome nei
-        # cataloghi del modello alla prima scrittura (vedi _zone1_ids).
-        self._zone1_id_cache: dict | None = None
+        # Cataloghi comandi e parametri per nome (vedi resolve_write): letti
+        # alla prima scrittura e tenuti fino al riavvio.
+        self._write_catalog: tuple[dict, dict] | None = None
         # Attributi di READ_WHEN_ENABLED con il sensore abilitato: aggiornati
         # dal coordinator a ogni ciclo dal registro delle entità.
         self.enabled_optional: frozenset[str] = frozenset()
@@ -241,6 +259,8 @@ class BaxiHybridAppAPI:
         self._bulk_samples: dict[str, dict] | None = None
         # Ultima lettura riuscita della configurazione (time.monotonic), None = mai.
         self._config_read_at: float | None = None
+        # Valori scritti in attesa di conferma dal cloud: attr → (valore, scadenza monotonic).
+        self._pending: dict[str, tuple[object, float]] = {}
 
     def login(self):
         """Esegue il login e solleva eccezioni tipizzate.
@@ -705,6 +725,54 @@ class BaxiHybridAppAPI:
     # su impianto solo elettrico — issue #6).
     _NO_DATA_SENTINELS = frozenset({"---", ""})
 
+    # ---------------- Valori scritti in attesa di conferma ----------------
+    # Tolleranza per le date (fine vacanza): il device può arrotondare i secondi.
+    _PENDING_DATETIME_TOLERANCE = timedelta(seconds=60)
+
+    def set_pending(self, attr: str, value) -> None:
+        """Mostra subito un valore appena scritto e lo tiene finché il cloud non lo conferma.
+
+        Il device ri-pubblica la metrica con ritardo (lo spegnimento del modo
+        vacanza fino a ~2,5 minuti): fino ad allora le letture riportano il
+        valore vecchio e l'entità tornerebbe indietro. Una lettura diversa dal
+        valore scritto viene ignorata finché non arriva quello scritto, per al
+        massimo WRITE_PENDING_SECONDS; dopo vale di nuovo il cloud (la
+        scrittura non ha avuto effetto) con un warning.
+        """
+        setattr(self, attr, value)
+        self._pending[attr] = (value, _monotonic() + WRITE_PENDING_SECONDS)
+
+    def _pending_matches(self, expected, value) -> bool:
+        if isinstance(expected, datetime) and isinstance(value, datetime):
+            return abs(expected - value) <= self._PENDING_DATETIME_TOLERANCE
+        return expected == value
+
+    def _pending_hold(self, spec: SimpleMetricSpec, value) -> bool:
+        """True se il valore letto va ignorato: la metrica ha una scrittura non ancora confermata.
+
+        Nei log il nome della metrica (es. "Modo Impianto"), non l'attributo interno.
+        """
+        pending = self._pending.get(spec.attr)
+        if pending is None:
+            return False
+        expected, expires_at = pending
+        if self._pending_matches(expected, value):
+            del self._pending[spec.attr]
+            _LOGGER.debug("✅ %s confermato dal cloud: %s", spec.metric_name, value)
+            return False
+        if _monotonic() < expires_at:
+            _LOGGER.debug(
+                "⏳ %s: il cloud riporta ancora %s, tengo il valore scritto %s",
+                spec.metric_name, value, expected,
+            )
+            return True
+        del self._pending[spec.attr]
+        _LOGGER.warning(
+            "⚠️ %s: la caldaia non ha applicato %s entro %d minuti, il cloud riporta ancora %s",
+            spec.metric_name, expected, WRITE_PENDING_SECONDS // 60, value,
+        )
+        return False
+
     # ---------------- Dispatcher metriche semplici ----------------
     def _bulk_sample(self, metric_name: str) -> dict | None:
         """Campione della lettura multipla del ciclo corrente, se presente (vedi fetch_all_metrics)."""
@@ -742,6 +810,8 @@ class BaxiHybridAppAPI:
                 "⚠️ Parsing fallito (%s): %s — response: %s",
                 spec.metric_name, e, context[:300],
             )
+            return
+        if self._pending_hold(spec, value):
             return
         setattr(self, spec.attr, value)
         setattr(self, f"{spec.attr}_timestamp", timestamp)
@@ -815,21 +885,31 @@ class BaxiHybridAppAPI:
         self._apply_simple_specs((spec for spec in SIMPLE_METRICS if not spec.configuration), cycle=True)
         # "Data/Ora fine modo vacanza" è calcolata dal cloud: a vacanza spenta
         # non arriva vuota ma con l'ora del suo ultimo ricalcolo (circa ogni 2
-        # ore). È una data di fine valida solo a vacanza attiva.
+        # ore). È una data di fine valida solo a vacanza attiva (anche se
+        # attiva o spenta solo come valore scritto in attesa di conferma).
         if self.holiday_mode != "On":
             self.holiday_mode_end = None
             self.holiday_mode_end_timestamp = None
+            self._pending.pop("holiday_mode_end", None)
         # "Durata comfort zona 1" conserva l'ultima ora scelta anche dopo la
-        # fine del Comfort (e a volte cambia da sola): vale solo in Comfort.
+        # fine del Comfort (e a volte cambia da sola): vale solo in Comfort
+        # (anche solo come modo scritto in attesa di conferma).
         if self.zone1_mode != "Comfort":
             self.zone1_comfort_end = None
             self.zone1_comfort_end_timestamp = None
+            self._pending.pop("zone1_comfort_end", None)
 
     def config_due(self) -> bool:
-        """La configurazione va (ri)letta? Mai letta, o letta più di CONFIG_REFRESH_SECONDS fa."""
+        """La configurazione va (ri)letta?
+
+        Mai letta, letta più di CONFIG_REFRESH_SECONDS fa, oppure un suo
+        parametro scritto è in attesa di conferma (vedi set_pending): si
+        rilegge a ogni ciclo finché non arriva o non scade.
+        """
         return (
             self._config_read_at is None
             or _monotonic() - self._config_read_at >= self.CONFIG_REFRESH_SECONDS
+            or any(attr in self._pending for attr in CONFIG_ATTRS)
         )
 
     def invalidate_config(self) -> None:
@@ -1438,17 +1518,11 @@ class BaxiHybridAppAPI:
         _LOGGER.error("❌ Errore PUT parametro %s → %s", parameter_id, response.text)
         return False
 
-    # 🌡️ Scritture della zona 1 (termostato)
-    def _zone1_ids(self) -> dict | None:
-        """ID dei comandi e dei parametri della zona 1 per questo modello.
-
-        Stessi nomi dei comandi su ibridi e LUNA ma ID diversi, e parametri con
-        nomi diversi (ZONE1_*_PARAMS): si cercano per nome nei cataloghi del
-        modello alla prima scrittura e si tengono fino al riavvio. Ritorna
-        None se i cataloghi non si leggono (si ritenta alla scrittura dopo).
-        """
-        if self._zone1_id_cache is not None:
-            return self._zone1_id_cache
+    # ✍️ Scritture per nome (writes.py): ID cercati nel catalogo del modello
+    def _load_write_catalog(self) -> tuple[dict, dict] | None:
+        """Cataloghi comandi e parametri del modello per nome, o None se non si leggono."""
+        if self._write_catalog is not None:
+            return self._write_catalog
         if not self.thingDefinitionId:
             return None
         base = f"{self.BASE_URL}/inventory/thingDefinitions/{self.thingDefinitionId}"
@@ -1457,46 +1531,67 @@ class BaxiHybridAppAPI:
         if not isinstance(commands, list) or not isinstance(parameters, list):
             _LOGGER.warning("⚠️ Cataloghi comandi/parametri del modello non disponibili")
             return None
-        command_ids = {
-            c.get("name"): c.get("id") for c in commands if isinstance(c, dict)
-        }
-        parameter_ids = {
-            p.get("name"): p.get("id") for p in parameters if isinstance(p, dict)
-        }
-        ids = {
-            "commands": {
-                mode: command_ids.get(name)
-                for mode, name in ZONE1_COMMAND_NAMES.items()
-            },
-            "setpoint": next(
-                (parameter_ids[n] for n in ZONE1_SETPOINT_PARAMS if parameter_ids.get(n)), None
-            ),
-            "comfort_end": next(
-                (parameter_ids[n] for n in ZONE1_COMFORT_END_PARAMS if parameter_ids.get(n)), None
-            ),
-        }
-        _LOGGER.debug("🌡️ ID zona 1 del modello %s: %s", self.thingDefinitionName or "?", ids)
-        self._zone1_id_cache = ids
-        return ids
+        self._write_catalog = (catalog_by_name(commands), catalog_by_name(parameters))
+        return self._write_catalog
 
+    def resolve_write(self, key: str) -> tuple[str, dict]:
+        """ID e voce del catalogo per la scrittura `key` (WRITE_TARGETS).
+
+        Solleva BaxiWriteUnavailable se il modello non è verificato, se il
+        catalogo non si legge (salvo sul CSI IN SPLIT E, dove valgono gli ID
+        di const.py) o se il modello non ha la scrittura.
+        """
+        if not self.thingId:
+            self.get_thingid()  # porta anche la definizione del modello
+        target = WRITE_TARGETS[key]
+        definition = self.thingDefinitionId
+        model = self.thingDefinitionName or self.thingModel or "?"
+        if definition is None:
+            raise BaxiWriteUnavailable("catalog_unavailable", model)
+        if definition not in VERIFIED_DEFINITIONS:
+            _LOGGER.warning(
+                "⚠️ Scrittura %s non inviata: modello %s (%s) non ancora verificato",
+                key, model, definition,
+            )
+            raise BaxiWriteUnavailable("unverified_model", model)
+        catalog = self._load_write_catalog()
+        if catalog is None:
+            if definition == FALLBACK_DEFINITION and target.fallback_id:
+                return target.fallback_id, {}
+            raise BaxiWriteUnavailable("catalog_unavailable", model)
+        entry = find_target(target, *catalog)
+        if entry is None:
+            _LOGGER.warning("⚠️ Scrittura %s non presente nel catalogo del modello %s", key, model)
+            raise BaxiWriteUnavailable("unsupported", model)
+        return entry["id"], entry
+
+    def write_parameter(self, key: str, value: float | int | str) -> bool:
+        """Scrive il parametro `key` (WRITE_TARGETS); False se il cloud lo rifiuta."""
+        parameter_id, entry = self.resolve_write(key)
+        limits = value_range(entry)
+        if limits and isinstance(value, (int, float)) and not limits[0] <= value <= limits[1]:
+            raise BaxiWriteUnavailable(
+                "out_of_range", self.thingDefinitionName or "?",
+                value=value, min=limits[0], max=limits[1],
+            )
+        return self.set_configuration_parameter(parameter_id, value)
+
+    def write_command(self, key: str) -> bool:
+        """Invia il comando `key` (WRITE_TARGETS); False se il cloud lo rifiuta."""
+        command_id, _ = self.resolve_write(key)
+        return self.send_command(command_id)
+
+    # 🌡️ Scritture della zona 1 (termostato), per nome come le altre
     def set_zone1_mode(self, mode: str) -> bool:
         """Invia il comando del modo zona 1 ("Automatico", "Risparmio", "Comfort", "Spento")."""
-        ids = self._zone1_ids()
-        command_id = ids["commands"].get(mode) if ids else None
-        if not command_id:
-            _LOGGER.error("❌ Comando '%s' della zona 1 non trovato nel catalogo del modello", mode)
-            return False
+        key = ZONE1_MODE_WRITES[mode]
+        self.resolve_write(key)  # modello senza il comando: errore prima del log
         _LOGGER.info("🌡️ Zona 1 → %s", mode)
-        return self.send_command(command_id)
+        return self.write_command(key)
 
     def set_zone1_setpoint(self, temperature: float) -> bool:
         """Scrive la temperatura del Comfort della zona 1 (°C)."""
-        ids = self._zone1_ids()
-        parameter_id = ids.get("setpoint") if ids else None
-        if not parameter_id:
-            _LOGGER.error("❌ Parametro setpoint comfort zona 1 non trovato nel catalogo del modello")
-            return False
-        return self.set_configuration_parameter(parameter_id, float(temperature))
+        return self.write_parameter("zone1_setpoint", float(temperature))
 
     def start_zone1_comfort(self, temperature: float | None, end: datetime) -> bool:
         """Avvia il Comfort della zona 1 fino a `end`, con la temperatura data.
@@ -1506,14 +1601,17 @@ class BaxiHybridAppAPI:
         con quelli salvati prima (la fine salvata può essere già passata).
         `temperature` None = temperatura del Comfort invariata. La fine è un
         parametro DATE come la fine vacanza: epoch in ms, come numero.
+        Si controlla prima che il modello abbia tutte le scritture necessarie,
+        così non resta una temperatura o una fine scritta senza il comando; ci
+        si ferma alla prima scrittura rifiutata dal cloud.
         """
-        ids = self._zone1_ids()
-        if not ids or not ids.get("comfort_end"):
-            _LOGGER.error("❌ Parametro durata comfort zona 1 non trovato nel catalogo del modello")
-            return False
-        if temperature is not None and not self.set_zone1_setpoint(temperature):
-            return False
+        self.resolve_write("zone1_comfort")
+        self.resolve_write("zone1_comfort_end")
+        if temperature is not None:
+            self.resolve_write("zone1_setpoint")
+            if not self.set_zone1_setpoint(temperature):
+                return False
         end_ms = int(end.timestamp() * 1000)
-        if not self.set_configuration_parameter(ids["comfort_end"], end_ms):
+        if not self.write_parameter("zone1_comfort_end", end_ms):
             return False
         return self.set_zone1_mode("Comfort")

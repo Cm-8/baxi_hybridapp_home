@@ -860,6 +860,32 @@ class SolarPumpSensor(BaxiOnOffSensor):
         )
 
 
+# --- Valori calcolati dalla regolazione (#32) --------------------------------
+# Diagnostici, disabilitati di default e letti solo se abilitati
+# (READ_WHEN_ENABLED). Attributo api → translation_key.
+CALCULATED_SENSORS = (
+    ("climate_avg_temp", "climate_average_temperature"),
+    ("pdc_flow_setpoint_calc", "pdc_flow_setpoint_calculated"),
+    ("heating_setpoint_calc", "heating_setpoint_calculated"),
+)
+
+
+class CalculatedTempSensor(BaxiBaseSensor):
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator, api, attr, translation_key):
+        super().__init__(
+            coordinator,
+            api,
+            translation_key=translation_key,
+            unique_id=READ_WHEN_ENABLED[attr],
+            value_key=attr,
+            unit=UnitOfTemperature.CELSIUS,
+            device_class=SensorDeviceClass.TEMPERATURE,
+        )
+
+
 class DHWAuxStorageSensor(BaxiBaseSensor):
     """Accumulo sanitario ausiliario abilitato nella configurazione (Abilitato / Disabilitato).
 
@@ -1160,6 +1186,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         SolarCollectorTempSensor(coordinator, api),
         SolarStorageTempSensor(coordinator, api),
         SolarPumpSensor(coordinator, api),
+        *(CalculatedTempSensor(coordinator, api, attr, key) for attr, key in CALCULATED_SENSORS),
         WifiSignalSensor(coordinator, api),
     ]
     # affianco i nuovi sensori energia

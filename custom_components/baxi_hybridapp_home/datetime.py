@@ -25,11 +25,10 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
-    PARAM_ID_HOLIDAY_MODE_END,
     WRITE_GRACE_SECONDS,
 )
 from .coordinator import BaxiRuntimeData
-from .device import async_add_provided_entities, build_device_info
+from .device import async_add_provided_entities, async_write, build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,11 +84,7 @@ class BaxiHolidayModeEnd(CoordinatorEntity, DateTimeEntity):
             value.isoformat(), epoch_ms,
         )
 
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter,
-            PARAM_ID_HOLIDAY_MODE_END,
-            epoch_ms,
-        )
+        ok = await async_write(self.hass, self._api.write_parameter, "holiday_end", epoch_ms)
 
         if not ok:
             raise HomeAssistantError(
@@ -99,7 +94,7 @@ class BaxiHolidayModeEnd(CoordinatorEntity, DateTimeEntity):
 
         _LOGGER.info("✅ Fine vacanza aggiornata a %s", value.isoformat())
         # Optimistic + pulizia di un eventuale staging residuo.
-        self._api.holiday_mode_end = value
+        self._api.set_pending("holiday_mode_end", value)
         self._runtime.holiday_staged_end = None
         self.async_write_ha_state()
         await self._log(f"fine aggiornata a {value.isoformat()}")

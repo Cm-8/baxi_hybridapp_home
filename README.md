@@ -36,7 +36,7 @@ Other systems supported by the Baxi HybridApp, **not yet tested** with this inte
 - Artemis systems
 - Luna OpenTherm built-in systems
 
-Readings may partly work; the controls use model-specific commands and may not. **Help us support more systems:** download the diagnostics and attach it to [the diagnostics collection issue](https://github.com/Cm-8/baxi_hybridapp_home/issues/25) — especially hybrid systems with a gas boiler, solar thermal, multi-zone, Artemis and Luna OpenTherm systems.
+Readings may partly work. Controls (DHW setpoints, system and season mode, boost, cooling setpoint, holiday mode, zone 1 thermostat) are sent only on the Baxi cloud models whose commands have been checked on a diagnostic: **CSI IN SPLIT E**, **CSI IN SPLIT H** and **LUNA IN PLUS AIR** (on the last two they still need a field test). On other models a control shows an error asking for the diagnostics, and nothing is sent to the boiler. The model name is in the diagnostics, under `device` → `thing_definition_name`. **Help us support more systems:** download the diagnostics and attach it to [the diagnostics collection issue](https://github.com/Cm-8/baxi_hybridapp_home/issues/25) — especially hybrid systems with a gas boiler, solar thermal, multi-zone, Artemis and Luna OpenTherm systems.
 
 
 ---
@@ -66,7 +66,7 @@ Readings may partly work; the controls use model-specific commands and may not. 
 
 ### 🧭 Mode / Status Sensors
 - **System Mode** — current operating mode (Automatico, Standby, Solo Sanitario)
-- **System Operation Mode** — firmware-level operating mode (Automatico, Estate, Standby, Solo Sanitario). With the season set manually, "Automatico" is shown in winter and "Estate" in summer; "Auto - Inverno" when Season Mode is Estate/Inverno automatico (the season follows the averaged outdoor temperature; the summer code has not been observed yet); "Remoto - Inverno" / "Remoto - Estate" when it is Estate/Inverno remoto (the season follows a contact external to the system)
+- **System Operation Mode** — firmware-level operating mode (Automatico, Estate, Standby, Standby - Estate, Solo Sanitario, Solo Sanitario - Estate). With the season set manually, "Automatico" is shown in winter and "Estate" in summer; in standby "Standby" and "Standby - Estate"; in DHW-only mode "Solo Sanitario" and "Solo Sanitario - Estate"; "Auto - Inverno" when Season Mode is Estate/Inverno automatico (the season follows the averaged outdoor temperature; the summer code has not been observed yet); "Remoto - Inverno" / "Remoto - Estate" when it is Estate/Inverno remoto (the season follows a contact external to the system), and "Standby - Remoto - Estate" in standby
 - **Season Mode** — current seasonal configuration (Estate, Inverno, Estate/Inverno automatico, Estate/Inverno remoto)
 - **Sanitary On** — whether sanitary mode is active (On / Off)
 - **Scheduler Status** — DHW scheduler state (active, off, or error)
@@ -96,6 +96,12 @@ Created only on systems with a solar thermal circuit (solar system type other th
 - **Circolatore Solare** — solar circuit pump (On / Off)
 
 Their values are read only while the sensors are enabled, so the regular update keeps to a single request to the Baxi cloud when you do not use them. Enabling or disabling one takes effect from the next update.
+
+### 📈 Calculated Values
+Values computed by the system control, diagnostic and **disabled by default** (read only while enabled, like the solar thermal sensors):
+- **Temp. Media Climatica** — average temperature used by the climate curve (°C)
+- **Setpoint Mandata PDC (calcolato)** — heat pump flow temperature requested for heating (°C)
+- **Setpoint Riscaldamento (calcolato)** — heating flow temperature requested by the climate curve (°C). When it equals the maximum heating temperature set by the installer, the curve is at its limit
 
 ### 🌡️ Zone 1 Thermostat (pre-release)
 For systems where the zone 1 weekly schedule drives the heating, such as the LUNA IN PLUS boilers ([#27](https://github.com/Cm-8/baxi_hybridapp_home/issues/27)). These entities are created only when the system reports at least one zone managed by the app (configuration value "Numero zone"): on the hybrid systems seen so far it is 0, the schedule keeps its factory values and the heating follows the Wi-Fi control panel, so the zone entities are not created and their values are not read. Only zone 1 is handled.
@@ -140,6 +146,8 @@ A ready-made **blueprint** for push notifications is included — see [blueprint
 ### 🎛️ Operating Mode Control
 - **Modo Impianto** — select entity to switch between **Automatico**, **Solo Sanitario** and **Standby**; sends the command to the Baxi cloud instantly and refreshes the state
 - **Modo Stagione** — select entity to switch the season mode between **Estate**, **Inverno**, **Estate/Inverno automatico** and **Estate/Inverno remoto**
+
+After a change from Home Assistant (these selects, setpoints, holiday mode, boost duration, zone 1 thermostat) the new value stays on screen until the Baxi cloud reports it, for up to 4 minutes: some changes take a while to reach the cloud (turning off holiday mode about two and a half minutes). If the cloud still reports the old value after 4 minutes, the integration shows it again and logs a warning: the boiler did not apply the change.
 
 ### 🛁 Water Heater Entities
 - **Sanitario Comfort** — adjustable DHW comfort temperature setpoint (30–52 °C)
@@ -254,7 +262,7 @@ data:
   value: 45
 ```
 
-The same actions are available as device actions in the automation editor. Like the controls, they show an error if the Baxi cloud rejects the request; the new value is confirmed from the cloud about 30 seconds later.
+The same actions are available as device actions in the automation editor. Like the controls, they show an error if the Baxi cloud rejects the request; the new value stays on screen until the cloud reports it (up to 4 minutes).
 
 ---
 

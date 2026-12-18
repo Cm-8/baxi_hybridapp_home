@@ -27,10 +27,10 @@ from custom_components.baxi_hybridapp_home.sensor import (
     WifiSignalSensor,
 )
 
-from .conftest import SOLAR_METRICS, values_response
+from .conftest import OPTIONAL_METRICS, values_response, writable
 
-# Senza Flame status e senza i sensori solari (letti solo se abilitati).
-NO_FLAME = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in SOLAR_METRICS]
+# Senza Flame status e senza i sensori da abilitare (letti solo se abilitati).
+NO_FLAME = [n for n in WIRED_METRIC_NAMES if n != "Flame status" and n not in OPTIONAL_METRICS]
 
 
 @pytest.fixture
@@ -207,6 +207,7 @@ def test_pv_sensors_not_created_on_models_without_them(api, coordinator, monkeyp
 
 
 def test_boost_button_sends_command(api, coordinator, monkeypatch):
+    writable(api)
     sent = []
     monkeypatch.setattr(api, "send_command", lambda cid: sent.append(cid) or True)
     button = entity(BaxiBoostButton, coordinator, api)
@@ -216,6 +217,7 @@ def test_boost_button_sends_command(api, coordinator, monkeypatch):
 
 
 def test_boost_button_rejected_raises(api, coordinator, monkeypatch):
+    writable(api)
     monkeypatch.setattr(api, "send_command", lambda cid: False)
     with pytest.raises(HomeAssistantError) as err:
         asyncio.run(entity(BaxiBoostButton, coordinator, api).async_press())
@@ -223,6 +225,7 @@ def test_boost_button_rejected_raises(api, coordinator, monkeypatch):
 
 
 def test_boost_duration_is_clamped_and_written(api, coordinator, monkeypatch):
+    writable(api)
     written = []
     monkeypatch.setattr(api, "set_configuration_parameter", lambda pid, v: written.append((pid, v)) or True)
     asyncio.run(entity(BaxiBoostDurationNumber, coordinator, api).async_set_native_value(500))

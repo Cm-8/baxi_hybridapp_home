@@ -198,6 +198,14 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
         # 0002: estate con la stagione manuale (Modo Stagione "Estate", #25).
         # Lo 0001 corrisponde all'inverno manuale: resta "Automatico" per non
         # rompere le automazioni che confrontano lo stato.
+        # 000e: Solo Sanitario con Modo Stagione "Estate" (000d con "Inverno"),
+        # visto il 16/12 sull'impianto di test: stessa coppia di 0001/0002.
+        # 0008: Standby con "Estate"; 000c: Standby con "Estate/Inverno remoto"
+        # (stesso giorno). I codici visti seguono uno schema: Automatico
+        # 0001-0006, Standby 0007-000c, Solo Sanitario 000d-0012, e in ogni
+        # gruppo inverno, estate, auto inverno, auto estate, remoto inverno,
+        # remoto estate. Per lo schema 000c è l'estate remota (stagione dal
+        # contatto). Codici non ancora visti: restano "Sconosciuto".
         _make_mapper({
             "0001": "Automatico",       "1": "Automatico",
             "0002": "Estate",           "2": "Estate",
@@ -205,7 +213,10 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
             "0005": "Remoto - Inverno", "5": "Remoto - Inverno",
             "0006": "Remoto - Estate",  "6": "Remoto - Estate",
             "0007": "Standby",          "7": "Standby",
+            "0008": "Standby - Estate", "8": "Standby - Estate",
+            "000c": "Standby - Remoto - Estate", "c": "Standby - Remoto - Estate",
             "000d": "Solo Sanitario",   "d": "Solo Sanitario",
+            "000e": "Solo Sanitario - Estate", "e": "Solo Sanitario - Estate",
         }, normalize=True),
     ),
     SimpleMetricSpec(
@@ -269,6 +280,13 @@ SIMPLE_METRICS: tuple[SimpleMetricSpec, ...] = (
         "solar_pump", "Stato circolatore solare",
         _make_mapper(_STATUS_ON_OFF, normalize=True),
     ),
+    # Valori calcolati dalla regolazione (#32): temperatura media usata dalla
+    # curva climatica e mandate richieste. Letti solo se il sensore è
+    # abilitato (READ_WHEN_ENABLED). Mandata richiesta = mandata massima del
+    # riscaldamento → la curva climatica è al limite.
+    SimpleMetricSpec("climate_avg_temp", "Temperatura media climatica", _parse_float),
+    SimpleMetricSpec("pdc_flow_setpoint_calc", "Set point mandata PDC caldo (calcolato)", _parse_float),
+    SimpleMetricSpec("heating_setpoint_calc", "Set point riscaldamento (calcolato)", _parse_float),
     # Collegamento del prodotto al cloud, calcolato dal cloud: 1 online,
     # 0 offline (-1 = irraggiungibile nella codifica Servitly). Cambia alla
     # disconnessione; l'alert "OFFLINE" arriva solo dopo un'ora.
@@ -395,6 +413,9 @@ READ_WHEN_ENABLED: dict[str, str] = {
     "solar_collector_temp": "baxi_solar_collector_temperature",
     "solar_storage_temp": "baxi_solar_storage_temperature",
     "solar_pump": "baxi_solar_pump",
+    "climate_avg_temp": "baxi_climate_average_temperature",
+    "pdc_flow_setpoint_calc": "baxi_pdc_flow_setpoint_calculated",
+    "heating_setpoint_calc": "baxi_heating_setpoint_calculated",
 }
 
 

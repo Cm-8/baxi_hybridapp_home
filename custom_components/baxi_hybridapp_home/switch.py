@@ -25,12 +25,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
-    PARAM_ID_HOLIDAY_MODE_END,
     HOLIDAY_MODE_DISABLE_VALUE,
     WRITE_GRACE_SECONDS,
 )
 from .coordinator import BaxiRuntimeData
-from .device import async_add_provided_entities, build_device_info
+from .device import async_add_provided_entities, async_write, build_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,11 +86,7 @@ class BaxiHolidayModeSwitch(CoordinatorEntity, SwitchEntity):
             target.isoformat(), epoch_ms,
         )
 
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter,
-            PARAM_ID_HOLIDAY_MODE_END,
-            epoch_ms,
-        )
+        ok = await async_write(self.hass, self._api.write_parameter, "holiday_end", epoch_ms)
 
         if not ok:
             raise HomeAssistantError(
@@ -101,8 +96,8 @@ class BaxiHolidayModeSwitch(CoordinatorEntity, SwitchEntity):
 
         _LOGGER.info("✅ Modo vacanza attivato fino a %s", target.isoformat())
         # Optimistic + pulizia staging
-        self._api.holiday_mode = "On"
-        self._api.holiday_mode_end = target
+        self._api.set_pending("holiday_mode", "On")
+        self._api.set_pending("holiday_mode_end", target)
         self._runtime.holiday_staged_end = None
         self.async_write_ha_state()
         await self._log(f"attivato fino a {target.isoformat()}")
@@ -112,10 +107,8 @@ class BaxiHolidayModeSwitch(CoordinatorEntity, SwitchEntity):
         """Disattiva la vacanza inviando un valore nullo."""
         _LOGGER.info("🏖️ Disattivazione modo vacanza")
 
-        ok = await self.hass.async_add_executor_job(
-            self._api.set_configuration_parameter,
-            PARAM_ID_HOLIDAY_MODE_END,
-            HOLIDAY_MODE_DISABLE_VALUE,
+        ok = await async_write(
+            self.hass, self._api.write_parameter, "holiday_end", HOLIDAY_MODE_DISABLE_VALUE,
         )
 
         if not ok:
@@ -126,7 +119,7 @@ class BaxiHolidayModeSwitch(CoordinatorEntity, SwitchEntity):
 
         _LOGGER.info("✅ Modo vacanza disattivato")
         # Optimistic + pulizia staging
-        self._api.holiday_mode = "Off"
+        self._api.set_pending("holiday_mode", "Off")
         self._api.holiday_mode_end = None
         self._runtime.holiday_staged_end = None
         self.async_write_ha_state()

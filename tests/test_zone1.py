@@ -12,14 +12,16 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.baxi_hybridapp_home import climate
 from custom_components.baxi_hybridapp_home.api import (
-    CONFIG_METRIC_NAMES, HEATING_SCHEDULE_METRIC, WIRED_METRIC_NAMES,
+    CONFIG_METRIC_NAMES, HEATING_SCHEDULE_METRIC, WIRED_METRIC_NAMES, BaxiWriteUnavailable,
 )
 from custom_components.baxi_hybridapp_home.climate import BaxiZone1Climate, BaxiZone1GasClimate
 from custom_components.baxi_hybridapp_home.metrics import SIMPLE_METRICS
 from custom_components.baxi_hybridapp_home.schedule import SCHEDULE_TZ, heating_schedule_state
 from custom_components.baxi_hybridapp_home.sensor import ComfortEndZone1Sensor
+from custom_components.baxi_hybridapp_home.writes import VERIFIED_DEFINITIONS
 
 from .conftest import values_response
+from .conftest import writable as writable_api
 
 DAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
 # Programma di una caldaia LUNA IN PLUS (#27): stesso giorno per tutta la settimana.
@@ -313,6 +315,8 @@ LUNA_PARAMETERS = [
     {"id": "p-set", "name": "setPointComfortZona1", "type": "FLOAT"},
     {"id": "p-end", "name": "durataComfortZona1", "type": "DATE"},
 ]
+# Definizione delle LUNA IN PLUS / LUNA AIR (#27, #31).
+LUNA_DEFINITION = next(d for d, name in VERIFIED_DEFINITIONS.items() if name == "LUNA IN PLUS AIR")
 HYBRID_PARAMETERS = [
     {"id": "h-set", "name": "Set-point comfort zona 1", "type": "FLOAT"},
     {"id": "h-end", "name": "Durata comfort zona 1", "type": "DATE"},
@@ -322,7 +326,7 @@ HYBRID_PARAMETERS = [
 @pytest.fixture
 def writes(api, monkeypatch):
     """Cataloghi del modello simulati e scritture registrate in ordine."""
-    api.thingDefinitionId = "def-1"
+    api.thingDefinitionId, api.thingDefinitionName = LUNA_DEFINITION, "LUNA IN PLUS AIR"
     catalogs = {"commands": LUNA_COMMANDS, "configurationParameters": LUNA_PARAMETERS}
     gets = []
 
@@ -358,13 +362,13 @@ def writable(entity):
     return entity
 
 
-def test_zone1_ids_resolved_by_name_once(api, writes):
+def test_zone1_writes_resolved_by_name_once(api, writes):
     assert api.set_zone1_mode("Risparmio") and api.set_zone1_mode("Spento")
     assert writes.done == [("cmd", "c-eco"), ("cmd", "c-off")]
     assert len(writes.gets) == 2  # cataloghi letti una volta sola
 
 
-def test_zone1_ids_with_the_hybrid_parameter_names(api, writes):
+def test_zone1_writes_with_the_hybrid_parameter_names(api, writes):
     writes.catalogs["configurationParameters"] = HYBRID_PARAMETERS
     assert api.set_zone1_setpoint(21)
     assert writes.done == [("h-set", 21.0)]
@@ -372,11 +376,51 @@ def test_zone1_ids_with_the_hybrid_parameter_names(api, writes):
 
 def test_zone1_catalog_not_read_retries_next_time(api, writes):
     writes.catalogs.pop("commands")
-    assert not api.set_zone1_mode("Comfort")
+    with pytest.raises(BaxiWriteUnavailable) as err:
+        api.set_zone1_mode("Comfort")
+    assert err.value.reason == "catalog_unavailable"
     assert writes.done == []
     writes.catalogs["commands"] = LUNA_COMMANDS
     assert api.set_zone1_mode("Comfort")
     assert writes.done == [("cmd", "c-comfort")]
+
+
+def test_zone1_writes_only_on_verified_models(api, writes):
+    api.thingDefinitionId = "definizione-nuova"
+    with pytest.raises(BaxiWriteUnavailable) as err:
+        api.set_zone1_mode("Spento")
+    assert err.value.reason == "unverified_model"
+    assert writes.done == [] and writes.gets == []  # cataloghi nemmeno letti
+
+
+def test_zone1_setpoint_outside_the_catalog_range(api, writes):
+    writes.catalogs["configurationParameters"] = [
+        {"id": "p-set", "name": "setPointComfortZona1", "type": "FLOAT",
+         "minValue": "5.0", "maxValue": "30.0"},
+    ]
+    with pytest.raises(BaxiWriteUnavailable) as err:
+        api.set_zone1_setpoint(31)
+    assert err.value.reason == "out_of_range"
+    assert writes.done == []
+
+
+def test_comfort_without_the_command_writes_nothing(api, writes):
+    # Il modello ha temperatura e fine ma non il comando: niente scritture a metà.
+    writes.catalogs["commands"] = [c for c in LUNA_COMMANDS if c["name"] != "Comfort - Zona 1"]
+    with pytest.raises(BaxiWriteUnavailable) as err:
+        api.start_zone1_comfort(22.5, at(12, 17))
+    assert err.value.reason == "unsupported"
+    assert writes.done == []
+
+
+def test_comfort_end_parameter_must_be_a_date(api, writes):
+    writes.catalogs["configurationParameters"] = [
+        {"id": "p-set", "name": "setPointComfortZona1", "type": "FLOAT"},
+        {"id": "p-end", "name": "durataComfortZona1", "type": "STRING"},
+    ]
+    with pytest.raises(BaxiWriteUnavailable):
+        api.start_zone1_comfort(None, at(12, 17))
+    assert writes.done == []
 
 
 def test_comfort_writes_temperature_and_end_before_the_command(api, writes):
@@ -487,6 +531,77 @@ def test_rejected_write_raises_and_keeps_the_state(api, writes, thermostat, monk
         asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.OFF))
     assert err.value.translation_key == "zone1_failed"
     assert api.zone1_mode == "Automatico"
+
+
+def test_missing_zone_command_has_its_own_error(api, writes, thermostat):
+    # Causa nostra (il modello non ha il comando), non un rifiuto del cloud.
+    writes.catalogs["commands"] = [c for c in LUNA_COMMANDS if c["name"] != "Spento - Zona 1"]
+    api.zone1_mode = "Automatico"
+    with pytest.raises(HomeAssistantError) as err:
+        asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.OFF))
+    assert err.value.translation_key == "write_unsupported"
+    assert err.value.translation_placeholders == {"model": "LUNA IN PLUS AIR"}
+    assert writes.done == [] and api.zone1_mode == "Automatico"
+
+
+def test_unverified_model_error_from_the_thermostat(api, writes, thermostat):
+    api.thingDefinitionId, api.zone1_mode = "definizione-nuova", "Automatico"
+    with pytest.raises(HomeAssistantError) as err:
+        asyncio.run(writable(thermostat).async_set_preset_mode("eco"))
+    assert err.value.translation_key == "write_unverified_model"
+    assert writes.done == []
+
+
+def luna_cloud(api):
+    """Con la fixture cloud (che sostituisce le richieste): catalogo delle scritture già letto."""
+    writable_api(api, LUNA_DEFINITION, (LUNA_COMMANDS, LUNA_PARAMETERS))
+
+
+def test_written_zone_mode_is_held_until_the_cloud_confirms_it(api, writes, thermostat, cloud):
+    luna_cloud(api)
+    api.zone1_mode = "Automatico"
+    asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.OFF))
+    cloud["Modo zona 1"] = values_response("0001")  # la caldaia non ha ancora ri-pubblicato
+    api.fetch_simple_metrics()
+    assert api.zone1_mode == "Spento"
+    cloud["Modo zona 1"] = values_response("0000")
+    api.fetch_simple_metrics()
+    assert api.zone1_mode == "Spento" and "zone1_mode" not in api._pending
+
+
+def test_started_comfort_is_held_with_its_end(api, writes, thermostat, cloud):
+    luna_cloud(api)
+    next_slot = datetime.now(SCHEDULE_TZ).replace(second=0, microsecond=0) + timedelta(hours=2)
+    api.zone1_mode, api.zone1_schedule_next_change = "Automatico", next_slot
+    asyncio.run(writable(thermostat).async_set_temperature(temperature=22))
+    # Il cloud riporta ancora Automatico, il setpoint del programma e la
+    # fine a riposo (mezzanotte): restano i valori scritti.
+    cloud["Modo zona 1"] = values_response("0001")
+    cloud["Set-point comfort zona 1"] = values_response("20.5")
+    cloud["Durata comfort zona 1"] = values_response("2099-01-01 00:00")
+    api.fetch_simple_metrics()
+    assert (api.zone1_mode, api.zone1_comfort_setpoint, api.zone1_comfort_end) == (
+        "Comfort", 22.0, next_slot,
+    )
+    # Confermati (fine al minuto, come la pubblica la caldaia).
+    cloud["Modo zona 1"] = values_response("0003")
+    cloud["Set-point comfort zona 1"] = values_response("22")
+    cloud["Durata comfort zona 1"] = values_response(next_slot.strftime("%Y-%m-%d %H:%M"))
+    api.fetch_simple_metrics()
+    assert api.zone1_comfort_end == next_slot
+    assert not {"zone1_mode", "zone1_comfort_setpoint", "zone1_comfort_end"} & set(api._pending)
+
+
+def test_mode_change_drops_the_pending_comfort_end(api, writes, thermostat, cloud):
+    luna_cloud(api)
+    api.zone1_mode, api.zone1_schedule_next_change = "Automatico", None
+    asyncio.run(writable(thermostat).async_set_preset_mode("comfort"))
+    assert "zone1_comfort_end" in api._pending
+    asyncio.run(writable(thermostat).async_set_preset_mode("none"))
+    cloud["Modo zona 1"] = values_response("0001")
+    api.fetch_simple_metrics()
+    assert api.zone1_mode == "Automatico" and api.zone1_comfort_end is None
+    assert "zone1_comfort_end" not in api._pending
 
 
 def test_comfort_end_sensor(api, coordinator):
