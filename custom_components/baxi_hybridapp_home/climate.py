@@ -30,7 +30,15 @@ nome nel catalogo del modello, come le altre: writes.py):
   altrimenti Comfort con quella temperatura fino alla prossima fascia, poi la
   caldaia torna da sola ad Automatico e al programma. A zona spenta: errore.
 Senza una prossima fascia nota il Comfort dura fino a mezzanotte (ora italiana).
-I valori scritti restano in attesa di conferma del cloud (api.set_pending).
+Dalla beta.7 il Comfort parte con il comando e solo dopo si scrivono fine e
+temperatura (vedi api.start_zone1_comfort, #31).
+I valori scritti restano in attesa di conferma del cloud (api.set_pending);
+finché un modo Comfort o Risparmio scritto non è confermato, senza una
+temperatura scritta, la temperatura richiesta resta vuota.
+
+Temperature con i nomi "native_*" di Home Assistant 2026.11 (i nomi vecchi
+smettono di funzionare nella 2027.11); per le versioni precedenti un blocco in
+fondo al file ricrea i nomi vecchi, come in water_heater.py.
 
 custom_components/baxi_hybridapp_home/climate.py
 """
@@ -110,7 +118,7 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "zone_1"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_TENTHS
     _attr_target_temperature_step = PRECISION_HALVES
     # Range del setpoint Comfort della zona (parametro 5-30 °C, passo 0,5).
@@ -145,7 +153,7 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
         )
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self._api.temp_int
 
     @property
@@ -157,7 +165,7 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
         return _PRESET_OF_ZONE_MODE.get(self._api.zone1_mode)
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         mode = self._api.zone1_mode
         if mode == "Automatico":
             # Il programma, non il setpoint: subito giusto anche nei secondi
@@ -165,6 +173,13 @@ class BaxiZone1Climate(CoordinatorEntity, ClimateEntity):
             schedule = self._api.zone1_schedule_temp
             return schedule if schedule is not None else self._api.zone1_comfort_setpoint
         if mode in ("Comfort", "Risparmio"):
+            # Modo scritto da HA e non ancora confermato, senza una temperatura
+            # scritta: il setpoint è ancora quello del modo precedente (es. i
+            # 5 °C dello Spento, #31). Nessuna temperatura finché non arriva.
+            if self._api.is_pending("zone1_mode") and not self._api.is_pending(
+                "zone1_comfort_setpoint"
+            ):
+                return None
             return self._api.zone1_comfort_setpoint
         return None  # Spento: nessuna richiesta
 
@@ -323,6 +338,21 @@ class BaxiZone1GasClimate(BaxiZone1Climate):
     @property
     def extra_state_attributes(self) -> dict:
         return {**super().extra_state_attributes, "fiamma": self._api.flame_status}
+
+
+# Home Assistant < 2026.11 non conosce i nomi "native_*": lì le temperature
+# vengono ancora lette con i nomi vecchi. Li esponiamo solo in quel caso, così
+# su HA >= 2026.11 non compare l'avviso di deprecazione. La sottoclasse per le
+# caldaie a gas li eredita. Da togliere quando la versione minima arriva alla
+# 2026.11.
+if not hasattr(ClimateEntity, "native_current_temperature"):
+    BaxiZone1Climate._attr_temperature_unit = UnitOfTemperature.CELSIUS
+    BaxiZone1Climate.current_temperature = property(
+        lambda self: self.native_current_temperature
+    )
+    BaxiZone1Climate.target_temperature = property(
+        lambda self: self.native_target_temperature
+    )
 
 
 async def async_setup_entry(hass, entry, async_add_entities):

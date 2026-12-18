@@ -6,9 +6,13 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
+from homeassistant.components.climate import (
+    ClimateEntity, ClimateEntityFeature, HVACAction, HVACMode,
+)
+from homeassistant.const import UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
 from custom_components.baxi_hybridapp_home import climate
 from custom_components.baxi_hybridapp_home.api import (
@@ -227,7 +231,7 @@ def test_thermostat_follows_the_schedule_in_automatico(api, thermostat):
     api.zone1_mode = "Automatico"
     assert thermostat.available
     assert thermostat.hvac_mode == HVACMode.AUTO and thermostat.preset_mode == "none"
-    assert thermostat.current_temperature == 21.9 and thermostat.target_temperature == 20.5
+    assert thermostat.native_current_temperature == 21.9 and thermostat.native_target_temperature == 20.5
     assert thermostat.extra_state_attributes["comfort_fino_alle"] is None
     assert thermostat.supported_features == (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
@@ -236,19 +240,51 @@ def test_thermostat_follows_the_schedule_in_automatico(api, thermostat):
     assert thermostat.preset_modes == ["none", "comfort", "eco"]
 
 
+def climate_attributes(entity, units=METRIC_SYSTEM):
+    """Attributi dello stato come li scrive Home Assistant (nomi vecchi o "native_*")."""
+    entity.hass = SimpleNamespace(config=SimpleNamespace(units=units))
+    merged = {**entity.capability_attributes, **entity.state_attributes}
+    return {getattr(key, "value", key): value for key, value in merged.items()}
+
+
+def test_state_reports_room_and_target_temperature(api, thermostat):
+    api.zone1_mode = "Comfort"
+    attrs = climate_attributes(thermostat)
+    assert (attrs["current_temperature"], attrs["temperature"]) == (21.9, 20.5)
+    assert (attrs["min_temp"], attrs["max_temp"]) == (5, 30)
+    assert thermostat._attr_native_temperature_unit == UnitOfTemperature.CELSIUS
+
+
+def test_temperatures_are_converted_to_the_user_unit(api, thermostat):
+    api.zone1_mode = "Comfort"
+    attrs = climate_attributes(thermostat, US_CUSTOMARY_SYSTEM)
+    assert (attrs["current_temperature"], attrs["temperature"]) == (71.4, 68.9)
+
+
+@pytest.mark.parametrize(
+    "old_name", ["current_temperature", "target_temperature", "_attr_temperature_unit"],
+)
+def test_old_names_only_without_the_native_api(old_name):
+    # Da HA 2026.11 fornire i nomi vecchi scrive un avviso nel log (stop nella
+    # 2027.11). La sottoclasse per le caldaie a gas li eredita dalla base.
+    has_native_api = hasattr(ClimateEntity, "native_current_temperature")
+    assert (old_name in vars(BaxiZone1Climate)) is not has_native_api
+    assert old_name not in vars(BaxiZone1GasClimate)
+
+
 def test_automatico_ignores_the_setpoint_still_changing(api, thermostat):
     # Nei secondi dopo la fine del Comfort il setpoint è ancora quello del Comfort.
     api.zone1_mode, api.zone1_comfort_setpoint = "Automatico", 22.5
-    assert thermostat.target_temperature == 20.5
+    assert thermostat.native_target_temperature == 20.5
     api.zone1_schedule_temp = None
-    assert thermostat.target_temperature == 22.5
+    assert thermostat.native_target_temperature == 22.5
 
 
 def test_thermostat_in_comfort(api, thermostat):
     api.zone1_mode, api.zone1_comfort_setpoint = "Comfort", 22.5
     api.zone1_comfort_end = at(12, 10, 18)
     assert thermostat.hvac_mode == HVACMode.HEAT and thermostat.preset_mode == "comfort"
-    assert thermostat.target_temperature == 22.5
+    assert thermostat.native_target_temperature == 22.5
     assert thermostat.extra_state_attributes["comfort_fino_alle"] == at(12, 10, 18).isoformat()
 
 
@@ -256,13 +292,13 @@ def test_thermostat_in_risparmio(api, thermostat):
     # In Risparmio il setpoint della zona vale la temperatura di risparmio (#27).
     api.zone1_mode, api.zone1_comfort_setpoint = "Risparmio", 17.5
     assert thermostat.hvac_mode == HVACMode.HEAT and thermostat.preset_mode == "eco"
-    assert thermostat.target_temperature == 17.5
+    assert thermostat.native_target_temperature == 17.5
 
 
 def test_thermostat_off(api, thermostat):
     api.zone1_mode = "Spento"
     assert thermostat.hvac_mode == HVACMode.OFF and thermostat.preset_mode == "none"
-    assert thermostat.target_temperature is None
+    assert thermostat.native_target_temperature is None
     assert thermostat.hvac_action == HVACAction.OFF
 
 
@@ -423,23 +459,28 @@ def test_comfort_end_parameter_must_be_a_date(api, writes):
     assert writes.done == []
 
 
-def test_comfort_writes_temperature_and_end_before_the_command(api, writes):
+def test_comfort_sends_the_command_before_end_and_temperature(api, writes):
+    # Con i parametri prima del comando la LUNA ha scartato il Comfort (#31).
     end = at(12, 17)
     assert api.start_zone1_comfort(22.5, end)
     assert writes.done == [
-        ("p-set", 22.5), ("p-end", int(end.timestamp() * 1000)), ("cmd", "c-comfort"),
+        ("cmd", "c-comfort"), ("p-end", int(end.timestamp() * 1000)), ("p-set", 22.5),
     ]
 
 
 def test_comfort_without_temperature_keeps_the_setpoint(api, writes):
     assert api.start_zone1_comfort(None, at(12, 17))
-    assert [w[0] for w in writes.done] == ["p-end", "cmd"]
+    assert [w[0] for w in writes.done] == ["cmd", "p-end"]
 
 
 def test_comfort_stops_at_the_first_failed_write(api, writes, monkeypatch):
     monkeypatch.setattr(api, "set_configuration_parameter", lambda pid, value: False)
     assert not api.start_zone1_comfort(22.5, at(12, 17))
-    assert writes.done == []  # nessun comando senza temperatura e fine
+    assert writes.done == [("cmd", "c-comfort")]  # niente temperatura dopo la fine rifiutata
+    writes.done.clear()
+    monkeypatch.setattr(api, "send_command", lambda cid: False)
+    assert not api.start_zone1_comfort(22.5, at(12, 17))
+    assert writes.done == []  # comando rifiutato: nessun parametro
 
 
 def test_comfort_end_is_the_next_schedule_change(api):
@@ -459,12 +500,12 @@ def test_set_temperature_in_automatico_starts_comfort_until_next_slot(api, write
     t = writable(thermostat)
     asyncio.run(t.async_set_temperature(temperature=22.3))  # arrotondata a 22,5
     assert writes.done == [
-        ("p-set", 22.5), ("p-end", int(next_slot.timestamp() * 1000)), ("cmd", "c-comfort"),
+        ("cmd", "c-comfort"), ("p-end", int(next_slot.timestamp() * 1000)), ("p-set", 22.5),
     ]
     assert (api.zone1_mode, api.zone1_comfort_setpoint, api.zone1_comfort_end) == (
         "Comfort", 22.5, next_slot,
     )
-    assert t.hvac_mode == HVACMode.HEAT and t.target_temperature == 22.5
+    assert t.hvac_mode == HVACMode.HEAT and t.native_target_temperature == 22.5
     assert t.hass.tasks == 1  # refresh differito
 
 
@@ -485,7 +526,7 @@ def test_set_temperature_with_the_zone_off(api, writes, thermostat):
     asyncio.run(writable(thermostat).async_set_temperature(
         temperature=21, hvac_mode=HVACMode.HEAT,
     ))
-    assert writes.done[-1] == ("cmd", "c-comfort")
+    assert writes.done[0] == ("cmd", "c-comfort") and writes.done[-1] == ("p-set", 21.0)
 
 
 @pytest.mark.parametrize(
@@ -504,11 +545,44 @@ def test_modes_send_one_command(api, writes, thermostat, call, arg, command):
 def test_heat_and_comfort_preset_start_comfort(api, writes, thermostat):
     api.zone1_mode, api.zone1_schedule_next_change = "Automatico", None
     asyncio.run(writable(thermostat).async_set_preset_mode("comfort"))
-    assert [w[0] for w in writes.done] == ["p-end", "cmd"]  # temperatura invariata
+    assert [w[0] for w in writes.done] == ["cmd", "p-end"]  # temperatura invariata
     assert api.zone1_mode == "Comfort"
     writes.done.clear()
     asyncio.run(writable(thermostat).async_set_hvac_mode(HVACMode.HEAT))
     assert writes.done == []  # già in heat
+
+
+def test_no_stale_target_while_the_comfort_is_pending(api, writes, thermostat, cloud):
+    # Comfort da Spento senza temperatura: il setpoint in vigore è ancora i
+    # 5 °C dello Spento (#31), non va mostrato come temperatura del Comfort.
+    luna_cloud(api)
+    api.zone1_mode, api.zone1_comfort_setpoint = "Spento", 5.0
+    api.zone1_schedule_next_change = None
+    t = writable(thermostat)
+    asyncio.run(t.async_set_hvac_mode(HVACMode.HEAT))
+    assert t.hvac_mode == HVACMode.HEAT and t.native_target_temperature is None
+    cloud["Modo zona 1"] = values_response("0000")
+    cloud["Set-point comfort zona 1"] = values_response("5")
+    api.fetch_simple_metrics()
+    assert t.native_target_temperature is None  # ancora in attesa
+    cloud["Modo zona 1"] = values_response("0003")
+    cloud["Set-point comfort zona 1"] = values_response("22")
+    api.fetch_simple_metrics()
+    assert t.native_target_temperature == 22.0  # Comfort confermato
+
+
+def test_written_temperature_is_shown_while_the_comfort_is_pending(api, writes, thermostat):
+    api.zone1_mode, api.zone1_schedule_next_change = "Spento", None
+    t = writable(thermostat)
+    asyncio.run(t.async_set_temperature(temperature=21, hvac_mode=HVACMode.HEAT))
+    assert t.native_target_temperature == 21.0
+
+
+def test_eco_preset_hides_the_previous_target_until_confirmed(api, writes, thermostat):
+    api.zone1_mode = "Automatico"
+    t = writable(thermostat)
+    asyncio.run(t.async_set_preset_mode("eco"))
+    assert t.preset_mode == "eco" and t.native_target_temperature is None
 
 
 def test_turn_on_and_off(api, writes, thermostat):

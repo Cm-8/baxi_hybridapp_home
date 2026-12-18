@@ -729,6 +729,10 @@ class BaxiHybridAppAPI:
     # Tolleranza per le date (fine vacanza): il device può arrotondare i secondi.
     _PENDING_DATETIME_TOLERANCE = timedelta(seconds=60)
 
+    def is_pending(self, attr: str) -> bool:
+        """True se l'attributo ha un valore scritto non ancora confermato dal cloud."""
+        return attr in self._pending
+
     def set_pending(self, attr: str, value) -> None:
         """Mostra subito un valore appena scritto e lo tiene finché il cloud non lo conferma.
 
@@ -1596,22 +1600,26 @@ class BaxiHybridAppAPI:
     def start_zone1_comfort(self, temperature: float | None, end: datetime) -> bool:
         """Avvia il Comfort della zona 1 fino a `end`, con la temperatura data.
 
-        Prima temperatura e ora di fine, poi il comando: se la caldaia le legge
-        all'arrivo del comando, il Comfort parte già con i valori giusti e non
-        con quelli salvati prima (la fine salvata può essere già passata).
+        Prima il comando, poi ora di fine e temperatura (dalla 0.10.0-beta.7).
+        Fino alla beta.6 l'ordine era opposto e su una LUNA IN PLUS la caldaia
+        ha scartato il Comfort in due prove su due (#31), mentre dall'app è
+        partito subito: il comando arrivato subito dopo la scrittura di un
+        parametro sembra perso. Così il Comfort parte con fine e temperatura
+        salvate e viene subito corretto; la fine si scrive sempre, perché
+        quella salvata può essere lontana (dopo un Comfort la caldaia tiene
+        l'ultima ora scelta, anche del giorno dopo).
         `temperature` None = temperatura del Comfort invariata. La fine è un
         parametro DATE come la fine vacanza: epoch in ms, come numero.
-        Si controlla prima che il modello abbia tutte le scritture necessarie,
-        così non resta una temperatura o una fine scritta senza il comando; ci
-        si ferma alla prima scrittura rifiutata dal cloud.
+        Si controlla prima che il modello abbia tutte le scritture necessarie;
+        ci si ferma alla prima scrittura rifiutata dal cloud.
         """
         self.resolve_write("zone1_comfort")
         self.resolve_write("zone1_comfort_end")
         if temperature is not None:
             self.resolve_write("zone1_setpoint")
-            if not self.set_zone1_setpoint(temperature):
-                return False
+        if not self.set_zone1_mode("Comfort"):
+            return False
         end_ms = int(end.timestamp() * 1000)
         if not self.write_parameter("zone1_comfort_end", end_ms):
             return False
-        return self.set_zone1_mode("Comfort")
+        return temperature is None or self.set_zone1_setpoint(temperature)
