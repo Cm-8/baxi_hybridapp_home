@@ -21,6 +21,7 @@ from .conftest import split_e_catalog, writable
 
 SPLIT_H = "5a8ed7d3a0526200097cadba"
 LUNA = "5d9b105e22c14c00076db8ff"
+AURIGA = "60fae44caeb56f0001e47937"
 
 # CSI IN SPLIT H: stessi nomi dello SPLIT E, ID diversi.
 SPLIT_H_CATALOG = (
@@ -45,6 +46,18 @@ LUNA_CATALOG = (
         {"id": "5d9edf96a8580b0008298dc1", "name": "setpointSanitarioComfort",
          "type": "FLOAT", "minValue": "25.0", "maxValue": "65.0"},
         {"id": "5d9edf00a8580b0008298da6", "name": "dataOraFineModoVacanza", "type": "DATE"},
+    ],
+)
+
+# AURIGA (IDU CSI AURIGA E): stessi nomi dello SPLIT E, ID diversi.
+AURIGA_CATALOG = (
+    [
+        {"id": "60fae660aeb56f0001e4ab12", "name": "Automatico"},
+        {"id": "60fae65faeb56f0001e4ab0d", "name": "Solo sanitario"},
+    ],
+    [
+        {"id": "61b1c4e3b26c3200011789b7", "name": "Set-point sanitario eco",
+         "type": "FLOAT", "minValue": "30.0", "maxValue": "52.0"},
     ],
 )
 
@@ -81,6 +94,19 @@ def test_split_h_found_by_the_same_names(api, monkeypatch):
     api.write_parameter("setpoint_comfort", 45)
     api.write_command("mode_standby")
     assert sent == [("5bec60dfd5d24d000847caba", 45), "5bec619fd5d24d000847cb21"]
+
+
+def test_auriga_found_by_the_same_names(api, monkeypatch):
+    writable(api, AURIGA, AURIGA_CATALOG)
+    sent = recorder(api, monkeypatch)
+    api.write_parameter("setpoint_eco", 40)
+    api.write_command("mode_solo_sanitario")
+    api.write_command("mode_automatico")
+    assert sent == [
+        ("61b1c4e3b26c3200011789b7", 40),
+        "60fae65faeb56f0001e4ab0d",
+        "60fae660aeb56f0001e4ab12",
+    ]
 
 
 def test_luna_parameters_found_by_their_own_names(api, monkeypatch):
@@ -162,7 +188,7 @@ def test_value_outside_the_model_range(api, monkeypatch):
 
 def test_every_verified_definition_and_fallback_id():
     assert FALLBACK_DEFINITION in VERIFIED_DEFINITIONS
-    assert {SPLIT_H, LUNA} <= set(VERIFIED_DEFINITIONS)
+    assert {SPLIT_H, LUNA, AURIGA} <= set(VERIFIED_DEFINITIONS)
     assert all(target.fallback_id for target in WRITE_TARGETS.values())
 
 

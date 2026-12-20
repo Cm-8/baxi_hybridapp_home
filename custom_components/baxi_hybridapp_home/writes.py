@@ -96,6 +96,7 @@ VERIFIED_DEFINITIONS: dict[str, str] = {
     "5a8ed92f9c270d000924fed8": "CSI IN SPLIT E",    # impianto di test; IDU CSI Alya E (#25)
     "5a8ed7d3a0526200097cadba": "CSI IN SPLIT H",    # MOD.IDR.CSI IN HPS H (#25)
     "5d9b105e22c14c00076db8ff": "LUNA IN PLUS AIR",  # LUNA IN PLUS / LUNA AIR (#27, #31)
+    "60fae44caeb56f0001e47937": "AURIGA",            # IDU CSI AURIGA E (#25)
 }
 
 # Definizione a cui appartengono gli ID di const.py (WriteTarget.fallback_id).
